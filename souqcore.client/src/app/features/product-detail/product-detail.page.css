@@ -1,0 +1,96 @@
+.sc-back-link {
+  display: inline-block;
+  margin-bottom: 18px;
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.sc-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  overflow: hidden;
+}
+
+.sc-detail-media {
+  background: var(--bg-sand);
+}
+
+.sc-detail-media img {
+  width: 100%;
+  height: 100%;
+  max-height: 540px;
+  object-fit: cover;
+  display: block;
+}
+
+.sc-detail-info {
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sc-detail-title {
+  font-size: 2.1rem;
+  line-height: 1.18;
+}
+
+.sc-detail-desc {
+  color: var(--ink-secondary);
+  font-size: 1rem;
+}
+
+.sc-detail-price-box {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sc-detail-price {
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--brand-primary);
+}
+
+.sc-detail-specs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 14px;
+  background: var(--bg-surface-alt);
+  border-radius: var(--radius-sm);
+}
+
+.sc-detail-specs small {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+}
+
+.sc-detail-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: auto;
+}
+
+.sc-reviews-panel {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sc-reviews-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+@media (max-width: 960px) {
+  .sc-detail-grid,
+  .sc-detail-specs {
+    grid-template-columns: 1fr;
+  }
+}

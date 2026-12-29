@@ -1,0 +1,435 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <h1 class="serif-accent">{{ i18n.t().vendorStudioTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().vendorStudioSubtitle }}</p>
+    </div>
+    <div class="sc-order-actions-inline">
+      <a routerLink="/account" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().navAccount }}</a>
+      <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="loadDashboard()">
+        {{ i18n.pick('Refresh', 'تحديث') }}
+      </button>
+    </div>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Loading Vendor Studio...', 'جاري تحميل لوحة التاجر...') }}</div>
+  } @else if (dashboard(); as dash) {
+    @if (dash.store.status === 'Pending') {
+      <div class="sc-alert sc-alert-warning">{{ i18n.t().vendorPendingBanner }}</div>
+    } @else if (dash.store.status === 'Suspended') {
+      <div class="sc-alert sc-alert-danger">{{ i18n.t().vendorSuspendedBanner }}</div>
+    }
+
+    <div class="sc-tab-bar">
+      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'overview'" (click)="activeTab.set('overview')">
+        {{ i18n.t().tabVendorOverview }}
+      </button>
+      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
+        {{ i18n.t().tabVendorCatalog }} ({{ dash.products.length }})
+      </button>
+      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'orders'" (click)="activeTab.set('orders')">
+        {{ i18n.t().tabVendorOrders }} ({{ dash.subOrders.length }})
+      </button>
+      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'finance'" (click)="activeTab.set('finance')">
+        {{ i18n.t().tabVendorFinance }}
+      </button>
+      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'settings'" (click)="activeTab.set('settings')">
+        {{ i18n.t().tabVendorSettings }}
+      </button>
+    </div>
+
+    @if (activeTab() === 'overview') {
+      <div class="sc-kpi-grid">
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiNetBalance }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.netBalance) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiGrossSales }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.grossSales) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiPlatformFees }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.totalPlatformFees) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.pick('Orders To Fulfill', 'طلبات بانتظار التجهيز') }}</small>
+          <strong class="mono">{{ dash.pendingOrdersCount ?? 0 }}</strong>
+        </div>
+      </div>
+
+      @if (dash.lowStockProducts.length > 0) {
+        <div class="sc-card sc-lowstock-banner">
+          <strong>{{ i18n.t().lowStockAlertsTitle }}:</strong>
+          <div class="sc-chip-row">
+            @for (item of dash.lowStockProducts; track item.id) {
+              <span class="sc-badge sc-badge-warning mono">
+                {{ item.sku }} · {{ item.availableQuantity }} {{ i18n.t().leftUnit }}
+              </span>
+            }
+          </div>
+        </div>
+      }
+
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.pick(dash.store.nameEn, dash.store.nameAr) }}</h2>
+          <p class="sc-muted-text">{{ i18n.pick(dash.store.descriptionEn, dash.store.descriptionAr) }}</p>
+          <div class="sc-chip-row sc-mt">
+            <span class="sc-badge sc-badge-success">{{ i18n.statusLabel(dash.store.status) }}</span>
+            <span class="sc-badge sc-badge-neutral mono">SLA: {{ dash.store.estimatedShippingDays ?? 2 }}d</span>
+            <span class="sc-badge sc-badge-neutral mono">{{ i18n.t().returnPolicyLabel }}: {{ dash.store.returnPolicyDays ?? 14 }}d</span>
+            <span class="sc-badge" [class]="dash.store.isAcceptingOrders === false ? 'sc-badge sc-badge-danger' : 'sc-badge sc-badge-brand'">
+              {{ dash.store.isAcceptingOrders === false ? i18n.pick('Paused', 'متوقف مؤقتاً') : i18n.pick('Accepting Orders', 'يستقبل الطلبات') }}
+            </span>
+          </div>
+        </div>
+
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.pick('Quick Shortcuts', 'اختصارات سريعة') }}</h2>
+          <div class="sc-chip-row">
+            <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="activeTab.set('catalog')">
+              {{ i18n.t().addNewProduct }}
+            </button>
+            <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="activeTab.set('orders')">
+              {{ i18n.t().tabVendorOrders }}
+            </button>
+            <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="activeTab.set('settings')">
+              {{ i18n.t().tabVendorSettings }}
+            </button>
+          </div>
+        </div>
+      </div>
+    } @else if (activeTab() === 'catalog') {
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ editingId() ? i18n.t().editProduct : i18n.t().addNewProduct }}</h2>
+
+          <form class="sc-form" (ngSubmit)="saveProduct()">
+            @if (!editingId()) {
+              <div class="sc-two-col">
+                <label class="sc-field">
+                  <span>{{ i18n.t().skuCode }}</span>
+                  <input type="text" class="sc-input mono" name="sku" [(ngModel)]="formSku" required />
+                </label>
+                <label class="sc-field">
+                  <span>{{ i18n.t().categoryLabel }}</span>
+                  <select class="sc-select" name="cat" [(ngModel)]="formCategory">
+                    @for (cat of categories; track cat) {
+                      <option [value]="cat">{{ i18n.categoryLabel(cat) }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+            } @else {
+              <label class="sc-field">
+                <span>{{ i18n.t().categoryLabel }}</span>
+                <select class="sc-select" name="catEdit" [(ngModel)]="formCategory">
+                  @for (cat of categories; track cat) {
+                    <option [value]="cat">{{ i18n.categoryLabel(cat) }}</option>
+                  }
+                </select>
+              </label>
+            }
+
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.t().productNameEn }}</span>
+                <input type="text" class="sc-input" name="nameEn" [(ngModel)]="formNameEn" required />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.t().productNameAr }}</span>
+                <input type="text" class="sc-input" name="nameAr" [(ngModel)]="formNameAr" required />
+              </label>
+            </div>
+
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.t().priceUsd }}</span>
+                <input type="number" min="1" step="0.01" class="sc-input mono" name="price" [(ngModel)]="formPrice" required />
+              </label>
+              @if (!editingId()) {
+                <label class="sc-field">
+                  <span>{{ i18n.t().initialStock }}</span>
+                  <input type="number" min="0" class="sc-input mono" name="stock" [(ngModel)]="formInitialStock" required />
+                </label>
+              } @else {
+                <label class="sc-checkbox-pill sc-active-toggle">
+                  <input type="checkbox" name="active" [(ngModel)]="formIsActive" />
+                  <span>{{ i18n.t().productActive }}</span>
+                </label>
+              }
+            </div>
+
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.pick('Description (EN)', 'الوصف (EN)') }}</span>
+                <input type="text" class="sc-input" name="descEn" [(ngModel)]="formDescEn" />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.pick('Description (AR)', 'الوصف (AR)') }}</span>
+                <input type="text" class="sc-input" name="descAr" [(ngModel)]="formDescAr" />
+              </label>
+            </div>
+
+            <div class="sc-field">
+              <span>{{ i18n.t().imageUrlLabel }}</span>
+              <div class="sc-upload-row">
+                @if (formImageUrl) {
+                  <img [src]="formImageUrl" alt="Preview" class="sc-form-img-preview" />
+                }
+                <input type="text" class="sc-input mono sc-flex-1" name="imgUrl" [(ngModel)]="formImageUrl" />
+                <label class="sc-btn sc-btn-outline sc-btn-sm">
+                  {{ uploading() ? i18n.t().uploadingImage : i18n.t().uploadImageBtn }}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" hidden (change)="onFileSelected($event)" />
+                </label>
+              </div>
+            </div>
+
+            <div class="sc-order-actions-inline">
+              <button type="submit" class="sc-btn sc-btn-primary" [disabled]="savingProduct() || dash.store.status !== 'Approved'">
+                {{ i18n.t().saveProduct }}
+              </button>
+              @if (editingId()) {
+                <button type="button" class="sc-btn sc-btn-outline" (click)="resetProductForm()">
+                  {{ i18n.t().cancelEdit }}
+                </button>
+              }
+            </div>
+          </form>
+        </div>
+
+        <div class="sc-card sc-panel">
+          <div class="sc-section-head">
+            <h2>{{ i18n.t().productsInventory }}</h2>
+            <input
+              type="search"
+              class="sc-input sc-filter-mini"
+              [ngModel]="productFilter()"
+              (ngModelChange)="productFilter.set($event)"
+              [placeholder]="i18n.pick('Filter SKU or name...', 'بحث بالرمز أو الاسم...')" />
+          </div>
+
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>{{ i18n.pick('Product', 'المنتج') }}</th>
+                  <th>{{ i18n.t().priceUsd }}</th>
+                  <th>{{ i18n.t().newStockQty }}</th>
+                  <th>{{ i18n.pick('Actions', 'إجراءات') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (p of filteredProducts(); track p.id) {
+                  <tr>
+                    <td class="mono">{{ p.sku }}</td>
+                    <td>
+                      <div>{{ i18n.pick(p.nameEn, p.nameAr) }}</div>
+                      <span class="sc-badge" [class]="p.isActive === false ? 'sc-badge sc-badge-danger' : 'sc-badge sc-badge-success'">
+                        {{ p.isActive === false ? i18n.pick('Hidden', 'مخفي') : i18n.pick('Active', 'نشط') }}
+                      </span>
+                    </td>
+                    <td class="mono">{{ i18n.formatUsd(p.price) }}</td>
+                    <td>
+                      <div class="sc-inline-stock">
+                        <input type="number" min="0" class="sc-input mono sc-stock-input" [(ngModel)]="stockDrafts[p.id]" />
+                        <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="saveStock(p)">
+                          {{ i18n.t().updateStockBtn }}
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="startEdit(p)">
+                        {{ i18n.t().editProduct }}
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    } @else if (activeTab() === 'orders') {
+      <div class="sc-card sc-panel">
+        <div class="sc-section-head">
+          <h2>{{ i18n.t().vendorOrdersQueue }}</h2>
+          <div class="sc-chip-row">
+            @for (st of ['ALL', 'Paid', 'Processing', 'Shipped', 'Delivered', 'Refunded']; track st) {
+              <button
+                type="button"
+                class="sc-tab-btn"
+                [class.active]="orderFilter() === st"
+                (click)="orderFilter.set(st)">
+                {{ st === 'ALL' ? i18n.t().allCategories : i18n.statusLabel(st) }}
+              </button>
+            }
+          </div>
+        </div>
+
+        @if (filteredSubOrders().length === 0) {
+          <p class="sc-muted-text">{{ i18n.pick('No matching orders.', 'لا توجد طلبات مطابقة.') }}</p>
+        } @else {
+          <div class="sc-orders-stack">
+            @for (sub of filteredSubOrders(); track sub.id) {
+              <div class="sc-suborder-box">
+                <div class="sc-suborder-top">
+                  <div>
+                    <strong class="mono">{{ sub.subOrderNumber }}</strong>
+                    <span class="mono"> · {{ i18n.formatUsd(sub.vendorNetAmount) }}</span>
+                    @if (sub.trackingCode) {
+                      <span class="mono sc-badge sc-badge-neutral sc-ms">{{ sub.trackingCode }}</span>
+                    }
+                  </div>
+                  <span class="sc-badge sc-badge-brand">{{ i18n.statusLabel(sub.status) }}</span>
+                </div>
+
+                <div class="sc-suborder-items">
+                  @for (line of sub.items; track line.productId) {
+                    <div class="sc-suborder-line">
+                      <span>{{ i18n.pick(line.nameEn, line.nameAr) }} × {{ line.quantity }}</span>
+                      <span class="mono">{{ i18n.formatUsd(line.lineTotal) }}</span>
+                    </div>
+                  }
+                </div>
+
+                <div class="sc-order-actions-inline">
+                  @if (sub.status === 'Paid') {
+                    <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="advanceOrder(sub.id, 'Processing')">
+                      {{ i18n.t().startProcessing }}
+                    </button>
+                  } @else if (sub.status === 'Processing') {
+                    <input
+                      type="text"
+                      class="sc-input mono sc-tracking-input"
+                      [(ngModel)]="trackingDrafts[sub.id]"
+                      [placeholder]="i18n.t().enterTrackingPlaceholder" />
+                    <button type="button" class="sc-btn sc-btn-accent sc-btn-sm" (click)="advanceOrder(sub.id, 'Shipped')">
+                      {{ i18n.t().markShipped }}
+                    </button>
+                  } @else if (sub.status === 'Shipped') {
+                    <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="advanceOrder(sub.id, 'Delivered')">
+                      {{ i18n.t().markDelivered }}
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    } @else if (activeTab() === 'finance') {
+      <div class="sc-kpi-grid sc-mb">
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiNetBalance }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.netBalance) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiGrossSales }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.grossSales) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiPlatformFees }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.totalPlatformFees) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiRefunds }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.totalRefunds) }}</strong>
+        </div>
+      </div>
+
+      <div class="sc-card sc-panel">
+        <h2>{{ i18n.t().financialLedger }}</h2>
+        <div class="sc-table-wrap">
+          <table class="sc-table">
+            <thead>
+              <tr>
+                <th>{{ i18n.pick('Type', 'النوع') }}</th>
+                <th>{{ i18n.pick('Amount', 'المبلغ') }}</th>
+                <th>{{ i18n.pick('Reference', 'المرجع') }}</th>
+                <th>{{ i18n.pick('Timestamp', 'التاريخ') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (entry of dash.ledgerEntries; track entry.id) {
+                <tr>
+                  <td><span class="sc-badge sc-badge-neutral">{{ i18n.statusLabel(entry.entryType) }}</span></td>
+                  <td class="mono">{{ i18n.formatUsd(entry.signedAmount) }}</td>
+                  <td class="mono">{{ entry.referenceId }}</td>
+                  <td>{{ i18n.formatDate(entry.createdAtUtc) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    } @else {
+      <div class="sc-card sc-panel sc-settings-card">
+        <h2>{{ i18n.t().vendorSettingsTitle }}</h2>
+        <form class="sc-form" (ngSubmit)="saveStoreSettings()">
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().storeNameEnLabel }}</span>
+              <input type="text" class="sc-input" name="setNameEn" [(ngModel)]="setNameEn" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().storeNameArLabel }}</span>
+              <input type="text" class="sc-input" name="setNameAr" [(ngModel)]="setNameAr" required />
+            </label>
+          </div>
+
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().storeDescEnLabel }}</span>
+              <input type="text" class="sc-input" name="setDescEn" [(ngModel)]="setDescEn" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().storeDescArLabel }}</span>
+              <input type="text" class="sc-input" name="setDescAr" [(ngModel)]="setDescAr" />
+            </label>
+          </div>
+
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().supportEmailLabel }}</span>
+              <input type="email" class="sc-input" name="setSupportEmail" [(ngModel)]="setSupportEmail" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().supportPhoneLabel }}</span>
+              <input type="tel" class="sc-input mono" name="setSupportPhone" [(ngModel)]="setSupportPhone" />
+            </label>
+          </div>
+
+          <div class="sc-three-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().originCityLabel }}</span>
+              <input type="text" class="sc-input" name="setOriginCity" [(ngModel)]="setOriginCity" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().returnPolicyLabel }}</span>
+              <input type="number" min="0" max="90" class="sc-input mono" name="setReturnPolicyDays" [(ngModel)]="setReturnPolicyDays" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().shippingSlaLabel }}</span>
+              <input type="number" min="1" max="30" class="sc-input mono" name="setEstimatedShippingDays" [(ngModel)]="setEstimatedShippingDays" />
+            </label>
+          </div>
+
+          <label class="sc-switch-row">
+            <span>{{ i18n.t().acceptingOrdersLabel }}</span>
+            <input type="checkbox" name="setIsAcceptingOrders" [(ngModel)]="setIsAcceptingOrders" />
+          </label>
+
+          <div>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="savingSettings()">
+              {{ i18n.t().saveSettingsBtn }}
+            </button>
+          </div>
+        </form>
+      </div>
+    }
+  }
+</section>

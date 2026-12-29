@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="SouqCore.Domain/SouqCore.Domain.csproj" />
+  <Project Path="SouqCore.Application/SouqCore.Application.csproj" />
+  <Project Path="SouqCore.Infrastructure/SouqCore.Infrastructure.csproj" />
+  <Project Path="SouqCore.Server/SouqCore.Server.csproj" />
+  <Project Path="SouqCore.Tests/SouqCore.Tests.csproj" />
+  <Project Path="souqcore.client/souqcore.client.esproj">
+    <Build />
+    <Deploy />
+  </Project>
+</Solution>

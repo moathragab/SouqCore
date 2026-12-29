@@ -1,0 +1,25 @@
+.sc-app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-main {
+  flex: 1;
+}
+
+.sc-footer {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  padding-block: 20px;
+  margin-top: 40px;
+}
+
+.sc-footer-inner {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--ink-secondary);
+  font-size: 0.84rem;
+}

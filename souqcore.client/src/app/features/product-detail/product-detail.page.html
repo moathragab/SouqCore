@@ -1,0 +1,170 @@
+<section class="sc-container sc-section">
+  <a routerLink="/" class="sc-back-link">{{ i18n.isRtl() ? '→' : '←' }} {{ i18n.t().backToCatalog }}</a>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Loading product studio details...', 'جاري تحميل تفاصيل المنتج...') }}</div>
+  } @else if (product(); as item) {
+    <div class="sc-card sc-detail-grid">
+      <div class="sc-detail-media">
+        <img [src]="item.imageUrl" [alt]="i18n.pick(item.nameEn, item.nameAr)" (error)="onImgError($event)" />
+      </div>
+
+      <div class="sc-detail-info">
+        <div class="sc-product-meta-row">
+          <span class="sc-badge sc-badge-brand">{{ i18n.categoryLabel(item.category) }}</span>
+          @if ((reviewsSummary()?.reviewCount ?? item.reviewCount ?? 0) > 0) {
+            <span class="sc-rating-pill mono">
+              ★ {{ reviewsSummary()?.averageRating ?? item.averageRating }} ({{ reviewsSummary()?.reviewCount ?? item.reviewCount }})
+            </span>
+          } @else {
+            <span class="mono sc-sku-tag">{{ item.sku }}</span>
+          }
+        </div>
+
+        <h1 class="serif-accent sc-detail-title">{{ i18n.pick(item.nameEn, item.nameAr) }}</h1>
+        <p class="sc-detail-desc">{{ i18n.pick(item.descriptionEn, item.descriptionAr) }}</p>
+
+        <div class="sc-detail-price-box">
+          <span class="mono sc-detail-price">{{ i18n.formatUsd(item.price) }}</span>
+          @if (config.config().paymobEnabled) {
+            <span class="mono sc-price-egp">≈ {{ i18n.formatEgp(item.price, config.config().usdToEgpRate) }}</span>
+          }
+        </div>
+
+        <div class="sc-detail-specs">
+          <div>
+            <small>{{ i18n.t().soldBy }}</small>
+            <strong>{{ i18n.pick(item.vendorNameEn, item.vendorNameAr) }}</strong>
+          </div>
+          <div>
+            <small>{{ i18n.t().availableUnits }}</small>
+            <strong class="mono">{{ item.availableQuantity }} ({{ item.reservedQuantity }} {{ i18n.t().reservedHold }})</strong>
+          </div>
+          <div>
+            <small>{{ i18n.t().returnPolicyLabel }}</small>
+            <strong class="mono">{{ item.returnPolicyDays ?? 14 }} {{ i18n.pick('Days', 'يوم') }} · {{ i18n.pick('Ships in', 'الشحن خلال') }} {{ item.estimatedShippingDays ?? 2 }}d</strong>
+          </div>
+        </div>
+
+        @if (item.vendorAcceptingOrders === false) {
+          <div class="sc-alert sc-alert-warning">
+            {{ i18n.pick('This studio is temporarily paused and not accepting new orders.', 'هذا المتجر متوقف مؤقتاً عن استقبال الطلبات الجديدة.') }}
+          </div>
+        }
+
+        <div class="sc-detail-actions">
+          @if (!isPreviewRole()) {
+            <div class="sc-qty-stepper">
+              <button type="button" (click)="adjustQty(-1)" [disabled]="qty() <= 1">−</button>
+              <span class="mono">{{ qty() }}</span>
+              <button type="button" (click)="adjustQty(1)" [disabled]="qty() >= maxSelectable(item)">+</button>
+            </div>
+
+            <button
+              type="button"
+              class="sc-btn sc-btn-primary"
+              [disabled]="item.availableQuantity === 0 || item.vendorAcceptingOrders === false || submitting()"
+              (click)="addToCart(item, false)">
+              {{ submitting() ? i18n.t().adding : i18n.t().addToCart }}
+            </button>
+
+            <button
+              type="button"
+              class="sc-btn sc-btn-accent"
+              [disabled]="item.availableQuantity === 0 || item.vendorAcceptingOrders === false || submitting()"
+              (click)="addToCart(item, true)">
+              {{ i18n.t().navCart }} {{ i18n.isRtl() ? '←' : '→' }}
+            </button>
+
+            <button type="button" class="sc-btn sc-btn-outline" (click)="toggleWishlist(item)">
+              {{ account.wishlistIds().has(item.id) ? '♥ ' + i18n.t().wishlistSaved : '♡ ' + i18n.t().wishlistAdd }}
+            </button>
+          } @else {
+            @if (isOwnVendorProduct()) {
+              <a routerLink="/vendor" [queryParams]="{ edit: item.id }" class="sc-btn sc-btn-primary">
+                {{ i18n.t().editInVendorStudio }}
+              </a>
+            }
+            <a [routerLink]="auth.role() === 'Vendor' ? '/vendor' : '/admin'" class="sc-btn sc-btn-outline">
+              {{ auth.role() === 'Vendor' ? i18n.t().backToVendorStudio : i18n.t().backToAdminConsole }}
+            </a>
+          }
+        </div>
+      </div>
+    </div>
+
+    <div class="sc-two-pane-grid">
+      <div class="sc-card sc-reviews-panel">
+        <div class="sc-reviews-head">
+          <h2>{{ i18n.t().reviewsHeading }}</h2>
+          @if (reviewsSummary(); as rev) {
+            <span class="sc-rating-pill mono">★ {{ rev.averageRating }} · {{ rev.reviewCount }}</span>
+          }
+        </div>
+
+        @if (!reviewsSummary() || reviewsSummary()!.reviews.length === 0) {
+          <p class="sc-muted-text">{{ i18n.pick('No reviews yet — be the first to share feedback.', 'لا توجد تقييمات بعد — كن أول من يشارك تجربته.') }}</p>
+        } @else {
+          <div class="sc-orders-stack">
+            @for (r of reviewsSummary()!.reviews; track r.id) {
+              <div class="sc-suborder-box">
+                <div class="sc-suborder-top">
+                  <strong>{{ r.title }}</strong>
+                  <div class="sc-order-actions-inline">
+                    @if (r.isVerifiedPurchase) {
+                      <span class="sc-badge sc-badge-success">{{ i18n.t().verifiedPurchase }}</span>
+                    }
+                    <span class="sc-rating-pill mono">★ {{ r.rating }}/5</span>
+                  </div>
+                </div>
+                <p>{{ r.comment }}</p>
+                <small class="sc-muted-text">{{ r.authorName }} · {{ i18n.formatDate(r.createdAtUtc) }}</small>
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="sc-card sc-reviews-panel">
+        <h2>{{ i18n.t().writeReviewTitle }}</h2>
+        @if (config.config().reviewsEnabled === false) {
+          <p class="sc-muted-text">{{ i18n.pick('Customer reviews are temporarily paused by system administration.', 'تقييمات المشترين متوقفة مؤقتاً من إدارة النظام.') }}</p>
+        } @else if (auth.role() === 'Customer') {
+          <form class="sc-form" (ngSubmit)="submitReview(item)">
+            <label class="sc-field">
+              <span>{{ i18n.pick('Star Rating', 'التقييم بالنجوم') }}</span>
+              <select class="sc-select" name="rating" [(ngModel)]="reviewRating">
+                <option [ngValue]="5">5 ★ — {{ i18n.pick('Outstanding', 'ممتاز جداً') }}</option>
+                <option [ngValue]="4">4 ★ — {{ i18n.pick('Great', 'جيد جداً') }}</option>
+                <option [ngValue]="3">3 ★ — {{ i18n.pick('Good', 'جيد') }}</option>
+                <option [ngValue]="2">2 ★ — {{ i18n.pick('Fair', 'مقبول') }}</option>
+                <option [ngValue]="1">1 ★ — {{ i18n.pick('Poor', 'ضعيف') }}</option>
+              </select>
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.pick('Headline', 'عنوان التقييم') }}</span>
+              <input type="text" class="sc-input" name="reviewTitle" [(ngModel)]="reviewTitle" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.pick('Your Review', 'تفاصيل تجربتك') }}</span>
+              <textarea rows="3" class="sc-textarea" name="reviewComment" [(ngModel)]="reviewComment" required></textarea>
+            </label>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="submittingReview()">
+              {{ i18n.t().reviewSubmitBtn }}
+            </button>
+          </form>
+        } @else if (isPreviewRole()) {
+          <p class="sc-muted-text">{{ i18n.t().previewRoleNote }}</p>
+        } @else {
+          <p class="sc-muted-text">{{ i18n.pick('Sign in with a Customer account to write a product review.', 'سجّل الدخول بحساب عميل لإضافة تقييم ومراجعة للمنتج.') }}</p>
+          <a routerLink="/auth" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().navSignIn }}</a>
+        }
+      </div>
+    </div>
+  } @else {
+    <div class="sc-card sc-empty-state">
+      <h3>{{ i18n.pick('Product unavailable', 'المنتج غير متوفر') }}</h3>
+      <a routerLink="/" class="sc-btn sc-btn-primary">{{ i18n.t().backToCatalog }}</a>
+    </div>
+  }
+</section>

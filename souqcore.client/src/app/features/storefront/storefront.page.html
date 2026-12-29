@@ -1,0 +1,279 @@
+<section class="sc-hero">
+  <div class="sc-container sc-hero-grid">
+    <div class="sc-hero-copy">
+      <span class="sc-badge sc-badge-brand">{{ i18n.t().heroEyebrow }}</span>
+      <h1 class="serif-accent sc-hero-title">{{ i18n.t().heroTitle }}</h1>
+      <p class="sc-hero-subtitle">{{ i18n.t().heroSubtitle }}</p>
+      <div class="sc-hero-cta">
+        <a href="#catalog" class="sc-btn sc-btn-primary">{{ i18n.t().heroExploreBtn }}</a>
+        @if (!auth.isAuthenticated()) {
+          <a routerLink="/auth" class="sc-btn sc-btn-outline">{{ i18n.t().heroVendorBtn }}</a>
+        } @else if (auth.role() === 'Vendor') {
+          <a routerLink="/vendor" class="sc-btn sc-btn-outline">{{ i18n.t().backToVendorStudio }}</a>
+        } @else if (auth.role() === 'Admin') {
+          <a routerLink="/admin" class="sc-btn sc-btn-outline">{{ i18n.t().backToAdminConsole }}</a>
+        }
+      </div>
+    </div>
+
+    <div class="sc-hero-stats">
+      <div class="sc-stat-tile">
+        <span class="mono sc-stat-value">{{ vendors().length }}</span>
+        <span class="sc-stat-label">{{ i18n.t().statVendors }}</span>
+      </div>
+      <div class="sc-stat-tile">
+        <span class="mono sc-stat-value">{{ totalCount() }}</span>
+        <span class="sc-stat-label">{{ i18n.t().statProducts }}</span>
+      </div>
+      <div class="sc-stat-tile">
+        <span class="mono sc-stat-value">100%</span>
+        <span class="sc-stat-label">{{ i18n.t().statPaymentSplit }}</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sc-container sc-section">
+  @if (config.config().maintenanceModeEnabled) {
+    <div class="sc-alert sc-alert-warning">
+      {{ i18n.pick('Scheduled Maintenance Active — Browsing remains available while checkout is temporarily paused.', 'صيانة مجدولة نشطة — التصفح متاح حالياً بينما تم إيقاف إتمام الطلبات مؤقتاً.') }}
+    </div>
+  }
+  @if (isPreviewRole()) {
+    <div class="sc-preview-banner">
+      <span>{{ auth.role() === 'Vendor' ? i18n.t().previewBannerVendor : i18n.t().previewBannerAdmin }}</span>
+      <a [routerLink]="auth.role() === 'Vendor' ? '/vendor' : '/admin'" class="sc-btn sc-btn-primary sc-btn-sm">
+        {{ auth.role() === 'Vendor' ? i18n.t().backToVendorStudio : i18n.t().backToAdminConsole }}
+      </a>
+    </div>
+  }
+
+  <div class="sc-section-head">
+    <div>
+      <h2>{{ i18n.t().studiosHeading }}</h2>
+      <p>{{ i18n.t().studiosSubheading }}</p>
+    </div>
+    @if (selectedVendorId()) {
+      <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="selectVendor('')">
+        {{ i18n.t().allVendors }}
+      </button>
+    }
+  </div>
+
+  <div class="sc-studios-strip">
+    <button
+      type="button"
+      class="sc-studio-card"
+      [class.active]="selectedVendorId() === ''"
+      (click)="selectVendor('')">
+      <strong>{{ i18n.t().allVendors }}</strong>
+      <span>{{ totalCount() }} {{ i18n.t().statProducts }}</span>
+    </button>
+
+    @for (vendor of vendors(); track vendor.id) {
+      <button
+        type="button"
+        class="sc-studio-card"
+        [class.active]="selectedVendorId() === vendor.id"
+        (click)="selectVendor(vendor.id)">
+        <strong>{{ i18n.pick(vendor.nameEn, vendor.nameAr) }}</strong>
+        <span>{{ i18n.pick(vendor.descriptionEn, vendor.descriptionAr) }}</span>
+      </button>
+    }
+  </div>
+</section>
+
+<section id="catalog" class="sc-container sc-section">
+  <div class="sc-card sc-filters-panel">
+    <div class="sc-filters-top">
+      <div class="sc-search-wrap">
+        <input
+          type="search"
+          class="sc-input"
+          [ngModel]="searchText()"
+          (ngModelChange)="onSearchChange($event)"
+          [placeholder]="i18n.t().searchPlaceholder" />
+      </div>
+
+      <div class="sc-price-pair">
+        <input
+          type="number"
+          min="0"
+          class="sc-input num-tabular"
+          [ngModel]="minPrice()"
+          (ngModelChange)="onPriceFilterChange('min', $event)"
+          [placeholder]="i18n.t().minPrice" />
+        <input
+          type="number"
+          min="0"
+          class="sc-input num-tabular"
+          [ngModel]="maxPrice()"
+          (ngModelChange)="onPriceFilterChange('max', $event)"
+          [placeholder]="i18n.t().maxPrice" />
+      </div>
+
+      <select
+        class="sc-select sc-sort-select"
+        [ngModel]="sortBy()"
+        (ngModelChange)="sortBy.set($event); page.set(1); loadProducts()"
+        [attr.aria-label]="i18n.t().sortBy">
+        <option value="featured">{{ i18n.t().sortFeatured }}</option>
+        <option value="price_asc">{{ i18n.t().sortPriceAsc }}</option>
+        <option value="price_desc">{{ i18n.t().sortPriceDesc }}</option>
+        <option value="newest">{{ i18n.t().sortNewest }}</option>
+      </select>
+
+      <label class="sc-checkbox-pill">
+        <input
+          type="checkbox"
+          [ngModel]="inStockOnly()"
+          (ngModelChange)="inStockOnly.set($event); page.set(1); loadProducts()" />
+        <span>{{ i18n.t().inStockOnly }}</span>
+      </label>
+
+      <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="resetFilters()">
+        {{ i18n.t().resetFilters }}
+      </button>
+    </div>
+
+    <div class="sc-category-pills">
+      @for (cat of categories; track cat) {
+        <button
+          type="button"
+          class="sc-cat-pill"
+          [class.active]="selectedCategory() === cat"
+          (click)="selectCategory(cat)">
+          {{ cat === '' ? i18n.t().allCategories : i18n.categoryLabel(cat) }}
+        </button>
+      }
+    </div>
+  </div>
+
+  <div class="sc-results-meta">
+    <span>{{ i18n.format(i18n.t().showingResults, { count: products().length, total: totalCount() }) }}</span>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-product-grid">
+      @for (item of [1, 2, 3, 4, 5, 6]; track item) {
+        <div class="sc-card sc-product-skeleton"></div>
+      }
+    </div>
+  } @else if (products().length === 0) {
+    <div class="sc-card sc-empty-state">
+      <h3>{{ i18n.t().noProductsTitle }}</h3>
+      <p>{{ i18n.t().noProductsDesc }}</p>
+      <button type="button" class="sc-btn sc-btn-outline" (click)="resetFilters()">
+        {{ i18n.t().resetFilters }}
+      </button>
+    </div>
+  } @else {
+    <div class="sc-product-grid">
+      @for (product of products(); track product.id) {
+        <article class="sc-card sc-product-card">
+          <a [routerLink]="['/product', product.id]" class="sc-product-thumb">
+            <img
+              [src]="product.imageUrl"
+              [alt]="i18n.pick(product.nameEn, product.nameAr)"
+              loading="lazy"
+              (error)="onImgError($event)" />
+            <span class="sc-badge sc-badge-neutral sc-cat-tag">
+              {{ i18n.categoryLabel(product.category) }}
+            </span>
+            @if (auth.role() === 'Customer' || !auth.isAuthenticated()) {
+              <button
+                type="button"
+                class="sc-wish-btn"
+                [class.saved]="account.wishlistIds().has(product.id)"
+                [attr.aria-label]="account.wishlistIds().has(product.id) ? i18n.t().wishlistSaved : i18n.t().wishlistAdd"
+                (click)="toggleWishlist(product, $event)">
+                {{ account.wishlistIds().has(product.id) ? '♥' : '♡' }}
+              </button>
+            }
+          </a>
+
+          <div class="sc-product-body">
+            <div class="sc-product-meta-row">
+              <span class="sc-vendor-tag">{{ i18n.pick(product.vendorNameEn, product.vendorNameAr) }}</span>
+              @if ((product.reviewCount ?? 0) > 0) {
+                <span class="sc-rating-pill mono">★ {{ product.averageRating }} ({{ product.reviewCount }})</span>
+              } @else {
+                <span class="mono sc-sku-tag">{{ product.sku }}</span>
+              }
+            </div>
+
+            <a [routerLink]="['/product', product.id]" class="sc-product-title">
+              {{ i18n.pick(product.nameEn, product.nameAr) }}
+            </a>
+
+            <div class="sc-product-price-row">
+              <div>
+                <div class="mono sc-price-main">{{ i18n.formatUsd(product.price) }}</div>
+                @if (config.config().paymobEnabled) {
+                  <div class="mono sc-price-egp">≈ {{ i18n.formatEgp(product.price, config.config().usdToEgpRate) }}</div>
+                }
+              </div>
+
+              @if (product.availableQuantity === 0) {
+                <span class="sc-badge sc-badge-danger">{{ i18n.t().outOfStock }}</span>
+              } @else if (product.isLowStock) {
+                <span class="sc-badge sc-badge-warning num-tabular">
+                  {{ i18n.t().lowStock }} · {{ product.availableQuantity }} {{ i18n.t().leftUnit }}
+                </span>
+              } @else {
+                <span class="sc-badge sc-badge-success num-tabular">
+                  {{ i18n.t().inStock }} ({{ product.availableQuantity }})
+                </span>
+              }
+            </div>
+
+            <div class="sc-product-actions">
+              @if (!isPreviewRole()) {
+                <button
+                  type="button"
+                  class="sc-btn sc-btn-primary sc-btn-sm sc-flex-1"
+                  [disabled]="product.availableQuantity === 0 || addingId() === product.id"
+                  (click)="addToCart(product)">
+                  {{ addingId() === product.id ? i18n.t().adding : i18n.t().addToCart }}
+                </button>
+              } @else if (auth.role() === 'Vendor' && product.vendorStoreId === auth.user()?.vendorStoreId) {
+                <a
+                  routerLink="/vendor"
+                  [queryParams]="{ edit: product.id }"
+                  class="sc-btn sc-btn-outline sc-btn-sm sc-flex-1">
+                  {{ i18n.t().editInVendorStudio }}
+                </a>
+              }
+              <a
+                [routerLink]="['/product', product.id]"
+                class="sc-btn sc-btn-outline sc-btn-sm"
+                [class.sc-flex-1]="isPreviewRole() && product.vendorStoreId !== auth.user()?.vendorStoreId">
+                {{ i18n.t().viewDetails }}
+              </a>
+            </div>
+          </div>
+        </article>
+      }
+    </div>
+
+    @if (totalPages() > 1) {
+      <div class="sc-pagination">
+        <button
+          type="button"
+          class="sc-btn sc-btn-outline sc-btn-sm"
+          [disabled]="page() <= 1"
+          (click)="goToPage(page() - 1)">
+          {{ i18n.t().prevPage }}
+        </button>
+        <span class="mono">{{ i18n.format(i18n.t().pageOf, { page: page(), pages: totalPages() }) }}</span>
+        <button
+          type="button"
+          class="sc-btn sc-btn-outline sc-btn-sm"
+          [disabled]="page() >= totalPages()"
+          (click)="goToPage(page() + 1)">
+          {{ i18n.t().nextPage }}
+        </button>
+      </div>
+    }
+  }
+</section>

@@ -1,0 +1,123 @@
+@if (config.config().announcementEnabled && (config.config().announcementEn || config.config().announcementAr)) {
+  <div class="sc-announcement-bar">
+    {{ i18n.pick(config.config().announcementEn || '', config.config().announcementAr || '') }}
+  </div>
+}
+
+<header class="sc-navbar">
+  <div class="sc-container sc-navbar-inner">
+    <a routerLink="/" class="sc-brand">
+      <span class="sc-brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" width="40" height="40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width="40" height="40" rx="11" fill="#144535" />
+          <path d="M14 15.5V13.5C14 10.4624 16.4624 8 19.5 8H20.5C23.5376 8 26 10.4624 26 13.5V15.5" stroke="#F7F5F0" stroke-width="2.1" stroke-linecap="round" />
+          <rect x="10.5" y="15.5" width="19" height="16.5" rx="4" stroke="#F7F5F0" stroke-width="2.1" />
+          <path d="M20 19.5L24 23.5L20 27.5L16 23.5L20 19.5Z" fill="#C8623B" />
+        </svg>
+      </span>
+      <span class="sc-brand-text">
+        <strong>SouqCore</strong>
+        <small>{{ i18n.t().brandTagline }}</small>
+      </span>
+    </a>
+
+    <nav class="sc-nav-links" aria-label="Primary navigation">
+      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+        {{ auth.role() === 'Vendor' || auth.role() === 'Admin' ? i18n.t().navPreviewShop : i18n.t().navShop }}
+      </a>
+      @if (auth.role() === 'Customer') {
+        <a routerLink="/orders" routerLinkActive="active">{{ i18n.t().navOrders }}</a>
+        <a routerLink="/cart" routerLinkActive="active" class="sc-cart-link">
+          {{ i18n.t().navCart }}
+          <span class="sc-count-pill num-tabular">{{ cart.itemCount() }}</span>
+        </a>
+      }
+      @if (auth.role() === 'Vendor') {
+        <a routerLink="/vendor" routerLinkActive="active">{{ i18n.t().navVendorStudio }}</a>
+      }
+      @if (auth.role() === 'Admin') {
+        <a routerLink="/admin" routerLinkActive="active">{{ i18n.t().navAdminConsole }}</a>
+        <a routerLink="/control-plane" routerLinkActive="active">{{ i18n.t().navSystemControl }}</a>
+      }
+      @if (auth.isAuthenticated()) {
+        <a routerLink="/account" routerLinkActive="active">{{ i18n.t().navAccount }}</a>
+      }
+    </nav>
+
+    <div class="sc-nav-actions">
+      @if (auth.isAuthenticated()) {
+        <div class="sc-notif-wrap" (click)="$event.stopPropagation()">
+          <button
+            type="button"
+            class="sc-bell-btn"
+            [attr.aria-label]="i18n.t().notificationsTitle"
+            (click)="toggleNotifications($event)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            @if (account.unreadCount() > 0) {
+              <span class="sc-bell-badge num-tabular">{{ account.unreadCount() }}</span>
+            }
+          </button>
+
+          @if (notifOpen()) {
+            <div class="sc-card sc-notif-popover">
+              <div class="sc-notif-head">
+                <strong>{{ i18n.t().notificationsTitle }}</strong>
+                @if (account.unreadCount() > 0) {
+                  <button type="button" class="sc-link-btn" (click)="account.markAllNotificationsRead()">
+                    {{ i18n.t().markAllRead }}
+                  </button>
+                }
+              </div>
+
+              @if (account.notifications().length === 0) {
+                <p class="sc-notif-empty">{{ i18n.t().notificationsEmpty }}</p>
+              } @else {
+                <div class="sc-notif-list">
+                  @for (note of account.notifications(); track note.id) {
+                    <button
+                      type="button"
+                      class="sc-notif-item"
+                      [class.unread]="!note.isRead"
+                      (click)="openNotification(note)">
+                      <div class="sc-notif-item-top">
+                        <strong>{{ i18n.pick(note.titleEn, note.titleAr) }}</strong>
+                        @if (!note.isRead) {
+                          <span class="sc-unread-dot"></span>
+                        }
+                      </div>
+                      <p>{{ i18n.pick(note.messageEn, note.messageAr) }}</p>
+                      <small>{{ i18n.formatDate(note.createdAtUtc) }}</small>
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
+      <button
+        type="button"
+        class="sc-btn sc-btn-outline sc-btn-sm"
+        (click)="i18n.toggleLanguage()">
+        {{ i18n.lang() === 'en' ? 'عربي' : 'EN' }}
+      </button>
+
+      @if (auth.user(); as currentUser) {
+        <div class="sc-user-chip">
+          <a routerLink="/account" class="sc-user-name">{{ currentUser.fullName }}</a>
+          <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="auth.logout()">
+            {{ i18n.t().navSignOut }}
+          </button>
+        </div>
+      } @else {
+        <a routerLink="/auth" class="sc-btn sc-btn-primary sc-btn-sm">
+          {{ i18n.t().navSignIn }}
+        </a>
+      }
+    </div>
+  </div>
+</header>

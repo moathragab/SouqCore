@@ -1,0 +1,452 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <span class="sc-badge sc-badge-brand mono">
+        {{ i18n.pick('SYSTEM CONTROL PLANE · .NET 10 + POSTGRESQL 17 + REDIS 7', 'غرفة التحكم المركزية · .NET 10 + PostgreSQL 17 + Redis 7') }}
+      </span>
+      <h1 class="serif-accent sc-cp-title">
+        {{ i18n.pick('Live Architecture & System Control Center', 'غرفة التحكم المركزية ورصد النظام الحي') }}
+      </h1>
+      <p class="sc-muted-text">
+        {{ i18n.pick('Inspect real-time backend telemetry, toggle live platform modules, probe database & cache, trigger workers, and monitor API traffic.', 'راقب مؤشرات الخلفية لحظياً، وتحكم في تشغيل وإيقاف وحدات الموقع، وافحص قاعدة البيانات والكاش، وشغّل المهام الخلفية مباشرة.') }}
+      </p>
+    </div>
+
+    <div class="sc-order-actions-inline">
+      <button
+        type="button"
+        class="sc-btn sc-btn-sm"
+        [class]="autoRefresh() ? 'sc-btn sc-btn-accent sc-btn-sm' : 'sc-btn sc-btn-outline sc-btn-sm'"
+        (click)="toggleAutoRefresh()">
+        {{ autoRefresh() ? i18n.pick('Live Poll: ON (5s)', 'رصد تلقائي: نشط (5ث)') : i18n.pick('Live Poll: OFF', 'رصد تلقائي: متوقف') }}
+      </button>
+      <a routerLink="/admin" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().backToAdminConsole }}</a>
+      <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="loadSnapshot()">
+        {{ i18n.pick('Refresh Snapshot', 'تحديث القراءات') }}
+      </button>
+    </div>
+  </div>
+
+  <div class="sc-tab-bar" role="tablist">
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'topology'" class="sc-tab-btn" [class.active]="activeTab() === 'topology'" (click)="activeTab.set('topology')">
+      {{ i18n.pick('Live Architecture & Telemetry', 'المعمارية والرصد الحي') }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'switches'" class="sc-tab-btn" [class.active]="activeTab() === 'switches'" (click)="activeTab.set('switches')">
+      {{ i18n.pick('Runtime Feature Switches', 'مفاتيح التشغيل والتحكم') }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'data'" class="sc-tab-btn" [class.active]="activeTab() === 'data'" (click)="activeTab.set('data')">
+      {{ i18n.pick('Database, Cache & Jobs', 'قاعدة البيانات والكاش والمهام') }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'traffic'" class="sc-tab-btn" [class.active]="activeTab() === 'traffic'" (click)="activeTab.set('traffic')">
+      {{ i18n.pick('Live Traffic & SignalR Hub', 'حركة الطلبات والبث اللحظي') }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'integrations'" class="sc-tab-btn" [class.active]="activeTab() === 'integrations'" (click)="activeTab.set('integrations')">
+      {{ i18n.pick('Integrations & Security', 'التكاملات والأمان') }}
+    </button>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Probing live backend subsystems...', 'جاري فحص أنظمة الخلفية الحية...') }}</div>
+  } @else if (snapshot(); as snap) {
+    @if (activeTab() === 'topology') {
+      <div class="sc-kpi-grid">
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.pick('API Total Requests', 'إجمالي طلبات الـ API') }}</small>
+          <strong class="mono">{{ snap.traffic.totalRequests }}</strong>
+          <small class="mono">{{ i18n.pick('Avg Latency', 'متوسط الاستجابة') }}: {{ snap.traffic.averageLatencyMs }} ms</small>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.pick('PostgreSQL 17 Latency', 'استجابة PostgreSQL 17') }}</small>
+          <strong class="mono">{{ snap.database.pingLatencyMs }} ms</strong>
+          <small class="mono">{{ snap.database.status === 'Healthy' ? i18n.pick('Healthy', 'سليم') : i18n.pick('Unhealthy', 'غير سليم') }}</small>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.pick('Redis 7 Cache & Locks', 'كاش وأقفال Redis 7') }}</small>
+          <strong class="mono">
+            {{ snap.cache.status === 'Healthy' ? i18n.pick('Healthy', 'متصل') : snap.cache.status === 'Disabled' ? i18n.pick('Fallback', 'وضع محلي') : snap.cache.status }}
+          </strong>
+          <small class="mono">{{ snap.cache.latencyMs }} ms</small>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.pick('SignalR Active Sockets', 'اتصالات SignalR النشطة') }}</small>
+          <strong class="mono">{{ snap.realtime.connectedCount }}</strong>
+          <small class="mono">PID {{ snap.server.processId }} · {{ formatUptime(snap.server.uptimeSeconds) }}</small>
+        </div>
+      </div>
+
+      <div class="sc-card sc-panel sc-mt">
+        <h2>{{ i18n.pick('Live Architecture Node Graph', 'خريطة عمل طبقات المشروع الحية') }}</h2>
+        <div class="sc-topology-grid">
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-success">{{ i18n.pick('SPA ONLINE', 'الواجهة متصلة') }}</span>
+            <strong>{{ i18n.pick('Angular 22 Client', 'تطبيق الويب Angular 22') }}</strong>
+            <small class="mono">{{ i18n.pick('Bilingual EN/AR · SignalR Client', 'ثنائي اللغة EN/AR · اتصال SignalR') }}</small>
+            <small>
+              {{ snap.switches.maintenanceModeEnabled ? i18n.pick('Maintenance Mode ON', 'وضع الصيانة مفعّل') : i18n.pick('Serving Storefront & Portals', 'يخدم المتجر والبوابات بنشاط') }}
+            </small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-success">{{ i18n.pick('.NET 10 CORE', 'نواة .NET 10') }}</span>
+            <strong>{{ i18n.pick('ASP.NET Core + CQRS API', 'خادم API ومعمارية CQRS') }}</strong>
+            <small class="mono">{{ snap.server.workingSetMb }} MB RAM · {{ snap.server.threadCount }} {{ i18n.pick('Threads', 'مسارات') }}</small>
+            <small class="mono" dir="ltr">2xx: {{ snap.traffic.success2xx }} · 4xx: {{ snap.traffic.clientError4xx }} · 5xx: {{ snap.traffic.serverError5xx }}</small>
+          </div>
+
+          <div class="sc-node-card" [class.online]="snap.database.status === 'Healthy'">
+            <span class="sc-badge" [class]="snap.database.status === 'Healthy' ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-danger'">
+              {{ snap.database.status === 'Healthy' ? i18n.pick('HEALTHY', 'متصل وسليم') : i18n.pick('UNHEALTHY', 'خلل اتصال') }}
+            </span>
+            <strong>{{ i18n.pick('PostgreSQL + Dapper / EF Core', 'قاعدة البيانات PostgreSQL') }}</strong>
+            <small class="mono">{{ snap.database.tables.length }} {{ i18n.pick('Tables', 'جدول') }} · {{ snap.database.pingLatencyMs }} ms</small>
+            <small class="mono">{{ i18n.pick('Active Holds', 'حجوزات نشطة') }}: {{ snap.database.activeReservationsCount }}</small>
+          </div>
+
+          <div class="sc-node-card" [class.online]="snap.cache.status === 'Healthy'">
+            <span class="sc-badge" [class]="snap.cache.status === 'Healthy' ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+              {{ snap.cache.status === 'Healthy' ? i18n.pick('HEALTHY', 'متصل وسليم') : i18n.pick('FALLBACK', 'البديل المحلي') }}
+            </span>
+            <strong>{{ i18n.pick('Redis Distributed Locks', 'أقفال وكاش Redis الموزع') }}</strong>
+            <small class="mono">{{ snap.cache.lockMode }}</small>
+            <small class="mono">{{ i18n.pick('Ping', 'الاستجابة') }}: {{ snap.cache.latencyMs }} ms</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-brand">{{ i18n.pick('HUB ACTIVE', 'البث نشط') }}</span>
+            <strong>{{ i18n.pick('SignalR Realtime Hub', 'مركز التزامن اللحظي SignalR') }}</strong>
+            <small class="mono">{{ snap.realtime.connectedCount }} {{ i18n.pick('Active Connections', 'اتصال نشط') }}</small>
+            <small class="mono">/hubs/souqcore</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge" [class]="snap.integrations.paymobConfigured ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+              {{ snap.integrations.paymobConfigured ? i18n.pick('READY', 'جاهز') : i18n.pick('SANDBOX', 'تجريبي') }}
+            </span>
+            <strong>{{ i18n.pick('Paymob · Google OAuth · Outbox', 'بوابة الدفع والمصادقة والصادر') }}</strong>
+            <small class="mono">{{ i18n.pick('Outbox Pending', 'رسائل بالانتظار') }}: {{ snap.database.pendingOutboxCount }}</small>
+            <small class="mono">{{ i18n.pick('Ledger Net', 'صافي الدفتر') }}: {{ i18n.formatUsd(snap.database.ledgerNetSum) }}</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="sc-card sc-panel sc-mt">
+        <h2>{{ i18n.pick('Runtime Host Telemetry', 'بيانات بيئة الخادم والتشغيل') }}</h2>
+        <div class="sc-chip-row">
+          <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('Env', 'البيئة') }}: {{ snap.server.environmentName }}</span>
+          <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('Runtime', 'المحرك') }}: {{ snap.server.dotNetVersion }}</span>
+          <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('OS', 'النظام') }}: {{ snap.server.osDescription }}</span>
+          <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('GC Heap', 'ذاكرة GC') }}: {{ snap.server.gcMemoryMb }} MB</span>
+          <span class="sc-badge sc-badge-brand mono">{{ i18n.pick('Server Time', 'توقيت الخادم') }}: {{ i18n.formatDate(snap.server.serverUtc) }}</span>
+        </div>
+      </div>
+    } @else if (activeTab() === 'switches') {
+      <div class="sc-card sc-panel sc-switches-card">
+        <h2>{{ i18n.pick('Live Backend & Frontend Feature Toggles', 'مفاتيح التحكم الفورية في خصائص الواجهة والخلفية') }}</h2>
+        <p class="sc-muted-text sc-mb">
+          {{ i18n.pick('Changes persist in PostgreSQL and immediately take effect in API enforcement rules and frontend components.', 'تُحفظ التعديلات في قاعدة البيانات وتُطبّق فوراً على قواعد التحقق في الخلفية وعلى مكونات الواجهة.') }}
+        </p>
+
+        <form class="sc-form" (ngSubmit)="saveSwitches()">
+          <label class="sc-switch-row sc-danger-switch">
+            <div>
+              <strong>{{ i18n.pick('Maintenance Mode (Pause Checkout)', 'وضع الصيانة الشاملة (إيقاف إتمام الطلبات مؤقتاً)') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Storefront browsing stays online while checkout creation returns HTTP 403 MAINTENANCE_MODE.', 'يظل تصفح المنتجات متاحاً مع إظهار تنبيه الصيانة وإيقاف إنشاء الطلبات في الخلفية.') }}</small>
+            </div>
+            <input type="checkbox" name="swMaint" [(ngModel)]="switchesForm.maintenanceModeEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Public Customer & Vendor Registration', 'السماح بتسجيل حسابات ومتاجر جديدة') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Controls registration endpoints & Google sign-up and hides registration forms.', 'يتحكم مباشرة في واجهات تسجيل العملاء والمتاجر الجديدة وتسجيل Google.') }}</small>
+            </div>
+            <input type="checkbox" name="swReg" [(ngModel)]="switchesForm.registrationOpen" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Paymob Egypt Gateway (EGP)', 'تفعيل بوابة الدفع باي موب مصر (Paymob EGP)') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Enables Paymob Unified Checkout & Intention v1 API.', 'يتحكم في إتاحة الدفع عبر Paymob في السلة والـ API.') }}</small>
+            </div>
+            <input type="checkbox" name="swPaymob" [(ngModel)]="switchesForm.paymobCheckoutEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Sandbox Credit / Debit Card Checkout (USD)', 'تفعيل نموذج البطاقة البنكية التجريبية (دولار)') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Controls interactive test card checkout.', 'يتحكم في إتاحة الدفع التفاعلي بالبطاقة التجريبية.') }}</small>
+            </div>
+            <input type="checkbox" name="swCard" [(ngModel)]="switchesForm.cardSandboxEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Customer Product Reviews', 'تفعيل نظام تقييمات وآراء المشترين') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Allows customers to publish verified reviews.', 'يتحكم في السماح بنشر تقييمات جديدة على المنتجات.') }}</small>
+            </div>
+            <input type="checkbox" name="swRev" [(ngModel)]="switchesForm.reviewsEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Promo & Coupon Codes Engine', 'تفعيل محرك أكواد الخصم الترويجية') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick('Controls coupon validation and checkout discounts.', 'يتحكم في ظهور وتطبيق أكواد الخصم عند الدفع.') }}</small>
+            </div>
+            <input type="checkbox" name="swPromo" [(ngModel)]="switchesForm.promoCodesEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <label class="sc-switch-row">
+            <div>
+              <strong>{{ i18n.pick('Top Storefront Announcement Bar', 'إظهار شريط الإعلانات الترويجي أعلى المتجر') }}</strong>
+              <small class="sc-muted-text sc-block">{{ i18n.pick(switchesForm.announcementEn, switchesForm.announcementAr) }}</small>
+            </div>
+            <input type="checkbox" name="swAnn" [(ngModel)]="switchesForm.announcementEnabled" (ngModelChange)="markSwitchesDirty()" />
+          </label>
+
+          <div>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="savingSwitches()">
+              {{ i18n.pick('Apply & Persist Switches', 'حفظ وتطبيق المفاتيح فوراً') }}
+            </button>
+          </div>
+        </form>
+      </div>
+    } @else if (activeTab() === 'data') {
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <div class="sc-section-head">
+            <h2>{{ i18n.pick('PostgreSQL Tables & Live Row Counts', 'جداول قاعدة البيانات وعدد السجلات الحقيقي') }}</h2>
+            <span class="sc-badge sc-badge-success mono">{{ snap.database.postgresVersion }}</span>
+          </div>
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.pick('Table', 'الجدول') }}</th>
+                  <th>{{ i18n.pick('Rows', 'عدد السجلات') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (t of snap.database.tables; track t.tableName) {
+                  <tr>
+                    <td class="mono">{{ t.tableName }}</td>
+                    <td class="mono"><strong>{{ t.rowCount }}</strong></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="sc-stack">
+          <div class="sc-card sc-panel">
+            <h2>{{ i18n.pick('Redis & Background Workers', 'اختبار الكاش وتشغيل المهام الخلفية') }}</h2>
+            <div class="sc-chip-row sc-mb">
+              <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="testRedisCache()">
+                {{ i18n.pick('Run Redis Read/Write Probe', 'فحص قراءة/كتابة Redis الآن') }}
+              </button>
+              <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="runJob('reservations')">
+                {{ i18n.pick('Run Reservation Expiry Job', 'تشغيل مهمة تحرير الحجوزات') }}
+              </button>
+              <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="runJob('outbox')">
+                {{ i18n.pick('Process Pending Outbox', 'معالجة رسائل Outbox الآن') }}
+              </button>
+            </div>
+
+            @if (probeResult(); as pr) {
+              <div [class]="pr.status === 'Healthy' ? 'sc-alert sc-alert-success mono' : 'sc-alert sc-alert-warning mono'">
+                Redis: {{ pr.status }} · {{ pr.latencyMs }} ms · Read/Write: {{ pr.readWriteVerified }} · {{ pr.details }}
+              </div>
+            }
+            @if (lastJobOutcome(); as jo) {
+              <div class="sc-alert sc-alert-warning mono">{{ jo }}</div>
+            }
+
+            <div class="sc-chip-row">
+              <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('Active Holds', 'حجوزات نشطة') }}: {{ snap.database.activeReservationsCount }}</span>
+              <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('Outbox Pending', 'رسائل بالانتظار') }}: {{ snap.database.pendingOutboxCount }}</span>
+              <span class="sc-badge sc-badge-brand mono">{{ i18n.pick('Ledger Balance', 'صافي الدفتر') }}: {{ i18n.formatUsd(snap.database.ledgerNetSum) }}</span>
+            </div>
+          </div>
+
+          <div class="sc-card sc-panel">
+            <h2>{{ i18n.pick('Recent Outbox Messages', 'أحدث رسائل Outbox') }}</h2>
+            <div class="sc-table-wrap">
+              <table class="sc-table">
+                <thead>
+                  <tr>
+                    <th>{{ i18n.pick('Event', 'الحدث') }}</th>
+                    <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                    <th>{{ i18n.pick('Retries', 'المحاولات') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ob of snap.recentOutbox; track ob.id) {
+                    <tr>
+                      <td class="mono">{{ ob.eventType }}</td>
+                      <td>
+                        <span class="sc-badge" [class]="ob.processedAtUtc ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+                          {{ ob.processedAtUtc ? i18n.pick('Processed', 'تمت المعالجة') : i18n.pick('Pending', 'بالانتظار') }}
+                        </span>
+                      </td>
+                      <td class="mono">{{ ob.retryCount }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    } @else if (activeTab() === 'traffic') {
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.pick('Recent Live API Traffic Feed', 'سجل طلبات الـ API الحية') }}</h2>
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.pick('Method', 'الطريقة') }}</th>
+                  <th>{{ i18n.pick('Endpoint', 'المسار') }}</th>
+                  <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                  <th>{{ i18n.pick('Latency', 'الزمن') }}</th>
+                  <th>{{ i18n.pick('Role', 'الدور') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (req of snap.traffic.recentRequests; track $index) {
+                  <tr>
+                    <td class="mono"><strong>{{ req.method }}</strong></td>
+                    <td class="mono" dir="ltr">{{ req.path }}</td>
+                    <td class="mono">
+                      <span class="sc-badge" [class]="req.statusCode < 400 ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-danger'">
+                        {{ req.statusCode }}
+                      </span>
+                    </td>
+                    <td class="mono">{{ req.elapsedMs }} ms</td>
+                    <td>{{ i18n.roleLabel(req.role) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="sc-stack">
+          <div class="sc-card sc-panel">
+            <h2>{{ i18n.pick('Active SignalR Connections', 'الاتصالات اللحظية النشطة الآن') }}</h2>
+            @if (snap.realtime.clients.length === 0) {
+              <p class="sc-muted-text">{{ i18n.pick('No active sockets.', 'لا توجد اتصالات نشطة حالياً.') }}</p>
+            } @else {
+              <div class="sc-table-wrap">
+                <table class="sc-table">
+                  <thead>
+                    <tr>
+                      <th>{{ i18n.pick('User', 'المستخدم') }}</th>
+                      <th>{{ i18n.pick('Role', 'الدور') }}</th>
+                      <th>{{ i18n.pick('Connected', 'وقت الاتصال') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (c of snap.realtime.clients; track c.connectionId) {
+                      <tr>
+                        <td class="mono">{{ c.email }}</td>
+                        <td><span class="sc-badge sc-badge-brand">{{ i18n.roleLabel(c.role) }}</span></td>
+                        <td>{{ i18n.formatDate(c.connectedAtUtc) }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+
+          <div class="sc-card sc-panel">
+            <h2>{{ i18n.pick('Broadcast Live System Notification', 'بث إشعار نظام فوري للمستخدمين') }}</h2>
+            <form class="sc-form" (ngSubmit)="sendBroadcast()">
+              <div class="sc-two-col">
+                <label class="sc-field">
+                  <span>{{ i18n.pick('Title (English)', 'العنوان (بالإنجليزية)') }}</span>
+                  <input type="text" class="sc-input" name="bTitleEn" [(ngModel)]="broadcastTitleEn" required />
+                </label>
+                <label class="sc-field">
+                  <span>{{ i18n.pick('Title (Arabic)', 'العنوان (بالعربية)') }}</span>
+                  <input type="text" class="sc-input" name="bTitleAr" [(ngModel)]="broadcastTitleAr" />
+                </label>
+              </div>
+              <div class="sc-two-col">
+                <label class="sc-field">
+                  <span>{{ i18n.pick('Message (English)', 'النص (بالإنجليزية)') }}</span>
+                  <input type="text" class="sc-input" name="bMsgEn" [(ngModel)]="broadcastMsgEn" required />
+                </label>
+                <label class="sc-field">
+                  <span>{{ i18n.pick('Message (Arabic)', 'النص (بالعربية)') }}</span>
+                  <input type="text" class="sc-input" name="bMsgAr" [(ngModel)]="broadcastMsgAr" />
+                </label>
+              </div>
+              <label class="sc-field">
+                <span>{{ i18n.pick('Target Audience', 'الفئة المستهدفة') }}</span>
+                <select class="sc-select" name="bScope" [(ngModel)]="broadcastScope">
+                  <option value="All">{{ i18n.pick('All Active Users', 'جميع المستخدمين') }}</option>
+                  <option value="Customers">{{ i18n.pick('Customers Only', 'العملاء فقط') }}</option>
+                  <option value="Vendors">{{ i18n.pick('Vendors Only', 'التجار فقط') }}</option>
+                </select>
+              </label>
+              <button type="submit" class="sc-btn sc-btn-primary">
+                {{ i18n.pick('Send Live Broadcast', 'إرسال البث الفوري') }}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    } @else {
+      <div class="sc-card sc-panel">
+        <h2>{{ i18n.pick('External Gateways, Auth & Rate Limiting Matrix', 'مصفوفة البوابات والأمان ومعدلات الحماية') }}</h2>
+        <div class="sc-topology-grid sc-mt">
+          <div class="sc-node-card online">
+            <span class="sc-badge" [class]="snap.integrations.paymobConfigured ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+              {{ snap.integrations.paymobConfigured ? i18n.pick('CONFIGURED', 'مُهيّأة وجاهزة') : i18n.pick('DISABLED', 'غير مفعّلة') }}
+            </span>
+            <strong>{{ i18n.pick('Paymob Egypt Intention v1', 'بوابة باي موب مصر (Paymob v1)') }}</strong>
+            <small class="mono">{{ i18n.pick('HMAC-SHA512 Verified · Currency EGP', 'توقيع HMAC-SHA512 · العملة جنيه مصري') }}</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge" [class]="snap.integrations.googleOAuthConfigured ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+              {{ snap.integrations.googleOAuthConfigured ? i18n.pick('CONFIGURED', 'مُهيّأة وجاهزة') : i18n.pick('DISABLED', 'غير مفعّلة') }}
+            </span>
+            <strong>{{ i18n.pick('Google OAuth 2.0 Identity', 'تسجيل الدخول الموحد عبر Google') }}</strong>
+            <small class="mono">{{ i18n.pick('JWKS Verified Customer SSO', 'تحقق توقيع JWKS الرسمي') }}</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-success">{{ i18n.pick('ENFORCED', 'مفعّل') }}</span>
+            <strong>{{ i18n.pick('JWT + PBKDF2-SHA256', 'أمان JWT وتشفير PBKDF2-SHA256') }}</strong>
+            <small class="mono">{{ i18n.pick('100k Iterations · Token Reuse Revocation', '100 ألف دورة تشفير · إلغاء فوري عند إساءة الاستخدام') }}</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-brand">{{ i18n.pick('RATE LIMITS', 'حدود الحماية') }}</span>
+            <strong>{{ i18n.pick('Fixed-Window Throttling', 'حماية معدلات الطلبات') }}</strong>
+            <small class="mono">
+              {{ i18n.pick('Auth', 'المصادقة') }}: {{ snap.integrations.authRateLimitPerMin }}/m · {{ i18n.pick('Checkout', 'الدفع') }}: {{ snap.integrations.checkoutRateLimitPerMin }}/m
+            </small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge" [class]="snap.integrations.hangfireEnabled ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-neutral'">
+              {{ snap.integrations.hangfireEnabled ? i18n.pick('WORKERS ACTIVE', 'العاملون نشطون') : i18n.pick('MANUAL', 'تشغيل يدوي') }}
+            </span>
+            <strong>{{ i18n.pick('Hangfire Recurring Jobs', 'المهام الخلفية المجدولة Hangfire') }}</strong>
+            <small class="mono">{{ i18n.pick('ReservationExpiry + OutboxProcessor (1m)', 'تحرير الحجوزات + معالجة الصادر (كل دقيقة)') }}</small>
+          </div>
+
+          <div class="sc-node-card online">
+            <span class="sc-badge sc-badge-success">{{ i18n.pick('STORAGE READY', 'التخزين جاهز') }}</span>
+            <strong>{{ i18n.pick('Media Pipeline', 'معالجة وتخزين الصور') }}</strong>
+            <small class="mono">{{ snap.integrations.cloudinaryConfigured ? 'Cloudinary CDN' : i18n.pick('Local Safe /uploads Store', 'تخزين محلي آمن (/uploads)') }}</small>
+          </div>
+        </div>
+      </div>
+    }
+  }
+</section>

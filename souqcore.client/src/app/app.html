@@ -1,0 +1,13 @@
+<div class="sc-app-shell">
+  <app-navbar />
+  <main class="sc-main">
+    <router-outlet />
+  </main>
+  <footer class="sc-footer">
+    <div class="sc-container sc-footer-inner">
+      <span>{{ i18n.t().footerSummary }}</span>
+      <span>{{ i18n.t().footerArchitecture }}</span>
+    </div>
+  </footer>
+  <app-toast-container />
+</div>

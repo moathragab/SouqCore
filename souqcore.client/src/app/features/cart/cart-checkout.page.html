@@ -1,0 +1,347 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <h1 class="serif-accent">{{ i18n.t().cartTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().cartSubtitle }}</p>
+    </div>
+    @if (!pendingCardCheckout() && !confirmedOrder() && cart.cart()?.totalItemCount) {
+      <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="clearBag()">
+        {{ i18n.t().clearCart }}
+      </button>
+    }
+  </div>
+
+  @if (confirmedOrder(); as done) {
+    <div class="sc-card sc-receipt-panel">
+      <div class="sc-receipt-icon" aria-hidden="true">✓</div>
+      <span class="sc-badge sc-badge-success mono">{{ done.orderNumber }}</span>
+      <h2 class="serif-accent">{{ i18n.t().orderConfirmedTitle }}</h2>
+      <p class="sc-muted-text">{{ i18n.t().orderConfirmedSubtitle }}</p>
+      <div class="sc-receipt-summary">
+        <div>
+          <small>{{ i18n.pick('Amount Paid', 'المبلغ المدفوع') }}</small>
+          <strong class="mono">{{ i18n.formatUsd(done.totalAmount) }}</strong>
+        </div>
+        <div>
+          <small>{{ i18n.t().shippingTo }}</small>
+          <strong>{{ done.shippingCity }}, {{ done.shippingAddress }}</strong>
+        </div>
+      </div>
+      <div class="sc-sim-actions">
+        <a routerLink="/orders" class="sc-btn sc-btn-primary">{{ i18n.t().goToMyOrders }}</a>
+        <a routerLink="/" class="sc-btn sc-btn-outline">{{ i18n.t().browseProducts }}</a>
+      </div>
+    </div>
+  } @else if (pendingCardCheckout(); as checkout) {
+    <div class="sc-card-checkout-grid">
+      <div class="sc-card sc-card-form-panel">
+        <div class="sc-card-head-row">
+          <div>
+            <div class="sc-chip-row">
+              <span class="sc-badge sc-badge-brand mono">{{ checkout.order.orderNumber }}</span>
+              @if (holdRemainingLabel()) {
+                <span class="sc-badge sc-badge-warning mono">
+                  {{ i18n.pick('Stock Held', 'حجز المخزون') }}: {{ holdRemainingLabel() }}
+                </span>
+              }
+            </div>
+            <h2>{{ i18n.t().cardPayTitle }}</h2>
+          </div>
+          <strong class="mono sc-pay-total">{{ i18n.formatUsd(checkout.order.totalAmount) }}</strong>
+        </div>
+        <p class="sc-muted-text">{{ i18n.t().cardPaySubtitle }}</p>
+
+        @if (cardError()) {
+          <div class="sc-alert sc-alert-danger">{{ cardError() }}</div>
+        }
+
+        <form class="sc-form" (ngSubmit)="submitCardPayment()">
+          <label class="sc-field">
+            <span>{{ i18n.t().cardHolderLabel }}</span>
+            <input
+              type="text"
+              class="sc-input"
+              name="cardHolder"
+              autocomplete="cc-name"
+              [ngModel]="cardHolder()"
+              (ngModelChange)="cardHolder.set($event)"
+              placeholder="Omar Hassan"
+              required />
+          </label>
+
+          <label class="sc-field">
+            <span>{{ i18n.t().cardNumberLabel }}</span>
+            <input
+              type="text"
+              inputmode="numeric"
+              class="sc-input mono"
+              name="cardNumber"
+              autocomplete="cc-number"
+              [ngModel]="cardNumber()"
+              (ngModelChange)="onCardNumberInput($event)"
+              placeholder="4242 4242 4242 4242"
+              maxlength="19"
+              required />
+          </label>
+
+          <div class="sc-card-row-2">
+            <label class="sc-field">
+              <span>{{ i18n.t().cardExpiryLabel }}</span>
+              <input
+                type="text"
+                inputmode="numeric"
+                class="sc-input mono"
+                name="cardExpiry"
+                autocomplete="cc-exp"
+                [ngModel]="cardExpiry()"
+                (ngModelChange)="onExpiryInput($event)"
+                placeholder="12/29"
+                maxlength="5"
+                required />
+            </label>
+
+            <label class="sc-field">
+              <span>{{ i18n.t().cardCvvLabel }}</span>
+              <input
+                type="password"
+                inputmode="numeric"
+                class="sc-input mono"
+                name="cardCvv"
+                autocomplete="cc-csc"
+                [ngModel]="cardCvv()"
+                (ngModelChange)="onCvvInput($event)"
+                placeholder="424"
+                maxlength="4"
+                required />
+            </label>
+          </div>
+
+          <div class="sc-test-cards-box">
+            <small>{{ i18n.t().cardTestCardsHint }}</small>
+            <div class="sc-sim-actions">
+              <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="fillTestCard('approve')">
+                {{ i18n.t().cardFillApprove }}
+              </button>
+              <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="fillTestCard('decline')">
+                {{ i18n.t().cardFillDecline }}
+              </button>
+            </div>
+          </div>
+
+          <div class="sc-sim-actions">
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="processingCard()">
+              {{
+                processingCard()
+                  ? i18n.t().cardProcessingBtn
+                  : i18n.format(i18n.t().cardPayNowBtn, { amount: i18n.formatUsd(checkout.order.totalAmount) })
+              }}
+            </button>
+            <button
+              type="button"
+              class="sc-btn sc-btn-outline"
+              [disabled]="processingCard()"
+              (click)="cancelCardCheckout()">
+              {{ i18n.t().cardCancelBackBtn }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <aside class="sc-card-preview-col">
+        <div class="sc-visual-card" dir="ltr">
+          <div class="sc-visual-card-top">
+            <span class="sc-card-chip" aria-hidden="true"></span>
+            <span class="sc-card-brand mono">{{ cardBrand() }}</span>
+          </div>
+          <div class="sc-visual-card-number mono">{{ cardDisplayNumber() }}</div>
+          <div class="sc-visual-card-bottom">
+            <div>
+              <small>CARDHOLDER</small>
+              <strong>{{ cardHolder() || 'YOUR NAME' }}</strong>
+            </div>
+            <div>
+              <small>EXPIRES</small>
+              <strong class="mono">{{ cardExpiry() || 'MM/YY' }}</strong>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  } @else if (!cart.cart() || cart.cart()!.totalItemCount === 0) {
+    <div class="sc-card sc-empty-state">
+      <h3>{{ i18n.t().cartEmptyTitle }}</h3>
+      <p>{{ i18n.t().cartEmptyDesc }}</p>
+      <a routerLink="/" class="sc-btn sc-btn-primary">{{ i18n.t().browseProducts }}</a>
+    </div>
+  } @else {
+    @if (checkoutWarning()) {
+      <div class="sc-alert sc-alert-warning sc-mb">{{ checkoutWarning() }}</div>
+    }
+
+    <div class="sc-cart-layout">
+      <div class="sc-cart-groups">
+        @for (group of cart.cart()!.vendorGroups; track group.vendorStoreId) {
+          <div class="sc-card sc-vendor-group-card">
+            <div class="sc-group-head">
+              <strong>{{ i18n.pick(group.vendorNameEn, group.vendorNameAr) }}</strong>
+              <span class="mono">{{ i18n.t().vendorSubtotal }}: {{ i18n.formatUsd(group.subtotal) }}</span>
+            </div>
+
+            @for (item of group.items; track item.productId) {
+              <div class="sc-cart-item-row">
+                <img [src]="item.imageUrl" [alt]="i18n.pick(item.nameEn, item.nameAr)" class="sc-cart-thumb" />
+                <div class="sc-cart-item-info">
+                  <a [routerLink]="['/product', item.productId]" class="sc-cart-item-name">
+                    {{ i18n.pick(item.nameEn, item.nameAr) }}
+                  </a>
+                  <div class="mono sc-cart-item-meta">
+                    {{ item.sku }} · {{ i18n.formatUsd(item.unitPrice) }}
+                  </div>
+                </div>
+
+                <div class="sc-qty-stepper">
+                  <button type="button" (click)="changeQty(item, item.quantity - 1)" [disabled]="updatingId() === item.productId">−</button>
+                  <span class="mono">{{ item.quantity }}</span>
+                  <button
+                    type="button"
+                    (click)="changeQty(item, item.quantity + 1)"
+                    [disabled]="updatingId() === item.productId || item.quantity >= item.availableStock">
+                    +
+                  </button>
+                </div>
+
+                <div class="mono sc-line-total">{{ i18n.formatUsd(item.lineTotal) }}</div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+
+      <aside class="sc-card sc-checkout-panel">
+        <h2>{{ i18n.t().orderSummary }}</h2>
+
+        <div class="sc-summary-totals">
+          <div class="sc-summary-line">
+            <span>{{ i18n.pick('Subtotal (USD)', 'المجموع الفرعي (دولار)') }}</span>
+            <strong class="mono">{{ i18n.formatUsd(cart.cart()!.totalAmount) }}</strong>
+          </div>
+          @if (appliedCoupon(); as cp) {
+            <div class="sc-summary-line sc-discount-line">
+              <span>{{ i18n.t().promoDiscountLabel }} ({{ cp.code }})</span>
+              <strong class="mono">−{{ i18n.formatUsd(cp.discountAmountUsd) }}</strong>
+            </div>
+          }
+          <div class="sc-summary-line">
+            <strong>{{ i18n.pick('Total (USD)', 'الإجمالي النهائي (دولار)') }}</strong>
+            <strong class="mono">{{ i18n.formatUsd(netPayableUsd()) }}</strong>
+          </div>
+          @if (selectedProvider() === 'Paymob' && config.config().paymobEnabled) {
+            <div class="sc-summary-line sc-muted-text">
+              <span>{{ i18n.pick('Paymob Settlement (EGP)', 'التحصيل عبر Paymob (ج.م)') }}</span>
+              <strong class="mono">{{ i18n.formatEgp(netPayableUsd(), config.config().usdToEgpRate) }}</strong>
+            </div>
+          }
+        </div>
+
+        @if (config.config().promoCodesEnabled !== false) {
+          <div class="sc-promo-box">
+            <small>{{ i18n.t().promoCodeLabel }}</small>
+            <div class="sc-promo-row">
+              <input type="text" class="sc-input mono" [(ngModel)]="promoInput" placeholder="WELCOME10" />
+              @if (appliedCoupon()) {
+                <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="removePromo()">
+                  {{ i18n.t().removePromoBtn }}
+                </button>
+              } @else {
+                <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" [disabled]="checkingCoupon()" (click)="applyPromo()">
+                  {{ i18n.t().applyPromoBtn }}
+                </button>
+              }
+            </div>
+            @if (couponError()) {
+              <small class="sc-promo-err">{{ couponError() }}</small>
+            }
+          </div>
+        }
+
+        @if (checkoutError()) {
+          <div class="sc-alert sc-alert-danger">{{ checkoutError() }}</div>
+        }
+
+        <form class="sc-form" (ngSubmit)="submitCheckout()">
+          @if (savedAddresses().length > 0) {
+            <label class="sc-field">
+              <span>{{ i18n.t().savedAddressSelect }}</span>
+              <select class="sc-select" [ngModel]="selectedAddressId()" name="savedAddr" (ngModelChange)="onSelectAddress($event)">
+                @for (addr of savedAddresses(); track addr.id) {
+                  <option [value]="addr.id">{{ addr.label }} — {{ addr.city }}, {{ addr.streetAddress }}</option>
+                }
+                <option value="custom">{{ i18n.pick('Enter a custom address', 'إدخال عنوان جديد يدوياً') }}</option>
+              </select>
+            </label>
+          }
+
+          <label class="sc-field">
+            <span>{{ i18n.t().shippingCity }}</span>
+            <input type="text" class="sc-input" name="city" [(ngModel)]="shippingCity" required />
+          </label>
+
+          <label class="sc-field">
+            <span>{{ i18n.t().shippingAddress }}</span>
+            <input type="text" class="sc-input" name="address" [(ngModel)]="shippingAddress" required />
+          </label>
+
+          <div class="sc-field">
+            <span>{{ i18n.t().paymentMethod }}</span>
+            <div class="sc-provider-list">
+              @if (config.config().paymobEnabled) {
+                <label class="sc-provider-option" [class.selected]="selectedProvider() === 'Paymob'">
+                  <input
+                    type="radio"
+                    name="provider"
+                    value="Paymob"
+                    [checked]="selectedProvider() === 'Paymob'"
+                    (change)="selectedProvider.set('Paymob')" />
+                  <div>
+                    <strong>{{ i18n.t().paymobLabel }}</strong>
+                    <small>{{ i18n.t().paymobDesc }}</small>
+                    <small class="mono sc-card-hint">{{ i18n.t().paymobCardHint }}</small>
+                  </div>
+                </label>
+              }
+
+              @if (config.config().enabledPaymentProviders.includes('Simulation')) {
+                <label class="sc-provider-option" [class.selected]="selectedProvider() === 'Simulation'">
+                  <input
+                    type="radio"
+                    name="provider"
+                    value="Simulation"
+                    [checked]="selectedProvider() === 'Simulation'"
+                    (change)="selectedProvider.set('Simulation')" />
+                  <div>
+                    <strong>{{ i18n.t().simulationLabel }}</strong>
+                    <small>{{ i18n.t().simulationDesc }}</small>
+                  </div>
+                </label>
+              }
+
+              @if (config.config().enabledPaymentProviders.length === 0) {
+                <div class="sc-alert sc-alert-warning">
+                  {{ i18n.pick('All payment gateways are temporarily paused by system administration.', 'جميع بوابات الدفع متوقفة مؤقتاً من إدارة النظام.') }}
+                </div>
+              }
+            </div>
+          </div>
+
+          @if (config.config().maintenanceModeEnabled) {
+            <div class="sc-alert sc-alert-warning">{{ i18n.pick('Checkout is temporarily paused during system maintenance.', 'إتمام الطلبات متوقف مؤقتاً أثناء الصيانة.') }}</div>
+          }
+
+          <button type="submit" class="sc-btn sc-btn-primary" [disabled]="submitting() || config.config().maintenanceModeEnabled || config.config().enabledPaymentProviders.length === 0">
+            {{ submitting() ? i18n.t().processingCheckout : i18n.t().checkoutSubmit }}
+          </button>
+        </form>
+      </aside>
+    </div>
+  }
+</section>

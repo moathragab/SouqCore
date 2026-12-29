@@ -1,0 +1,156 @@
+<section class="sc-container sc-section">
+  <div class="sc-auth-layout">
+    <div class="sc-card sc-auth-card">
+      <h1 class="serif-accent">{{ i18n.t().authTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().authSubtitle }}</p>
+
+      <div class="sc-tabs" role="tablist">
+        <button type="button" [class.active]="tab() === 'login'" (click)="switchTab('login')">
+          {{ i18n.t().tabLogin }}
+        </button>
+        <button type="button" [class.active]="tab() === 'registerCustomer'" (click)="switchTab('registerCustomer')">
+          {{ i18n.t().tabRegisterCustomer }}
+        </button>
+        <button type="button" [class.active]="tab() === 'registerVendor'" (click)="switchTab('registerVendor')">
+          {{ i18n.t().tabRegisterVendor }}
+        </button>
+      </div>
+
+      @if (errorMsg()) {
+        <div class="sc-alert sc-alert-danger">{{ errorMsg() }}</div>
+      }
+
+      @if (tab() === 'login') {
+        <form class="sc-form" (ngSubmit)="submitLogin()">
+          <label class="sc-field">
+            <span>{{ i18n.t().emailLabel }}</span>
+            <input type="email" class="sc-input" name="loginEmail" [(ngModel)]="loginEmail" required />
+          </label>
+          <label class="sc-field">
+            <span>{{ i18n.t().passwordLabel }}</span>
+            <input type="password" class="sc-input" name="loginPassword" [(ngModel)]="loginPassword" required />
+          </label>
+          <button type="submit" class="sc-btn sc-btn-primary" [disabled]="busy()">
+            {{ i18n.t().signInBtn }}
+          </button>
+        </form>
+      }
+
+      @if (tab() === 'registerCustomer') {
+        @if (config.config().registrationOpen === false) {
+          <div class="sc-alert sc-alert-warning">{{ i18n.pick('New customer registration is temporarily paused by system administration.', 'تسجيل الحسابات الجديدة متوقف مؤقتاً من إدارة النظام.') }}</div>
+        } @else {
+          <form class="sc-form" (ngSubmit)="submitRegisterCustomer()">
+            <label class="sc-field">
+              <span>{{ i18n.t().fullNameLabel }}</span>
+              <input type="text" class="sc-input" name="custName" [(ngModel)]="custName" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().emailLabel }}</span>
+              <input type="email" class="sc-input" name="custEmail" [(ngModel)]="custEmail" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().passwordLabel }}</span>
+              <input type="password" class="sc-input" name="custPassword" [(ngModel)]="custPassword" required minlength="8" />
+            </label>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="busy()">
+              {{ i18n.t().createAccountBtn }}
+            </button>
+          </form>
+        }
+      }
+
+      @if (tab() === 'registerVendor') {
+        @if (config.config().registrationOpen === false) {
+          <div class="sc-alert sc-alert-warning">{{ i18n.pick('New studio applications are temporarily paused by system administration.', 'استقبال طلبات المتاجر الجديدة متوقف مؤقتاً من إدارة النظام.') }}</div>
+        } @else {
+          <form class="sc-form" (ngSubmit)="submitRegisterVendor()">
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().fullNameLabel }}</span>
+              <input type="text" class="sc-input" name="vFullName" [(ngModel)]="vFullName" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().emailLabel }}</span>
+              <input type="email" class="sc-input" name="vEmail" [(ngModel)]="vEmail" required />
+            </label>
+          </div>
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().passwordLabel }}</span>
+              <input type="password" class="sc-input" name="vPassword" [(ngModel)]="vPassword" required minlength="8" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().storeSlugLabel }}</span>
+              <input type="text" class="sc-input mono" name="vSlug" [(ngModel)]="vSlug" required />
+            </label>
+          </div>
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().storeNameEnLabel }}</span>
+              <input type="text" class="sc-input" name="vNameEn" [(ngModel)]="vNameEn" required />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().storeNameArLabel }}</span>
+              <input type="text" class="sc-input" name="vNameAr" [(ngModel)]="vNameAr" required />
+            </label>
+          </div>
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().storeDescEnLabel }}</span>
+              <input type="text" class="sc-input" name="vDescEn" [(ngModel)]="vDescEn" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().storeDescArLabel }}</span>
+              <input type="text" class="sc-input" name="vDescAr" [(ngModel)]="vDescAr" />
+            </label>
+          </div>
+          <button type="submit" class="sc-btn sc-btn-primary" [disabled]="busy()">
+            {{ i18n.t().createVendorBtn }}
+          </button>
+        </form>
+        }
+      }
+
+      @if (config.config().googleClientId) {
+        <div class="sc-divider"><span>{{ i18n.t().orContinueWith }}</span></div>
+        <div #googleBtnHost class="sc-google-btn-host"></div>
+      }
+    </div>
+
+    @if (config.config().demoAuthEnabled) {
+      <aside class="sc-card sc-demo-card">
+        <h2>{{ i18n.t().demoTitle }}</h2>
+        <p class="sc-muted-text">{{ i18n.t().demoSubtitle }}</p>
+        <p class="mono sc-demo-hint">{{ i18n.t().demoPasswordHint }}</p>
+
+        <div class="sc-demo-list">
+          @for (acc of auth.demoAccounts(); track acc.email) {
+            <button
+              type="button"
+              class="sc-demo-account-btn"
+              [disabled]="busy()"
+              (click)="loginDemo(acc)">
+              <div class="sc-demo-acc-top">
+                <strong>{{ acc.fullName }}</strong>
+                <span
+                  class="sc-badge"
+                  [class.sc-badge-brand]="acc.role === 'Customer'"
+                  [class.sc-badge-success]="acc.role === 'Vendor' && acc.vendorStatus === 'Approved'"
+                  [class.sc-badge-warning]="acc.role === 'Vendor' && acc.vendorStatus !== 'Approved'"
+                  [class.sc-badge-danger]="acc.role === 'Admin'">
+                  {{ i18n.roleLabel(acc.role) }}
+                  @if (acc.vendorStatus) { · {{ i18n.statusLabel(acc.vendorStatus) }} }
+                </span>
+              </div>
+              <div class="mono sc-demo-email">{{ acc.email }}</div>
+              @if (acc.vendorNameEn) {
+                <small>{{ i18n.pick(acc.vendorNameEn, acc.vendorNameAr || acc.vendorNameEn) }}</small>
+              }
+            </button>
+          }
+        </div>
+      </aside>
+    }
+  </div>
+</section>

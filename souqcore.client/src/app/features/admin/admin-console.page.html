@@ -1,0 +1,456 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <h1 class="serif-accent">{{ i18n.t().adminConsoleTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().adminConsoleSubtitle }}</p>
+    </div>
+    <div class="sc-order-actions-inline">
+      <a routerLink="/account" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().navAccount }}</a>
+      <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="releaseExpired()">
+        {{ i18n.t().releaseExpiredBtn }}
+      </button>
+      <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="loadAll()">
+        {{ i18n.pick('Refresh', 'تحديث') }}
+      </button>
+    </div>
+  </div>
+
+  <div class="sc-tab-bar" role="tablist">
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'overview'" class="sc-tab-btn" [class.active]="activeTab() === 'overview'" (click)="activeTab.set('overview')">
+      {{ i18n.t().tabAdminOverview }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'users'" class="sc-tab-btn" [class.active]="activeTab() === 'users'" (click)="activeTab.set('users')">
+      {{ i18n.t().tabAdminUsers }} ({{ users().length }})
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'studios'" class="sc-tab-btn" [class.active]="activeTab() === 'studios'" (click)="activeTab.set('studios')">
+      {{ i18n.t().tabAdminStudios }} ({{ dashboard()?.vendors?.length ?? 0 }})
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'catalog'" class="sc-tab-btn" [class.active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
+      {{ i18n.t().tabAdminCatalog }} ({{ products().length }})
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'orders'" class="sc-tab-btn" [class.active]="activeTab() === 'orders'" (click)="activeTab.set('orders')">
+      {{ i18n.t().tabAdminOrders }} ({{ orders().length }})
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'coupons'" class="sc-tab-btn" [class.active]="activeTab() === 'coupons'" (click)="activeTab.set('coupons')">
+      {{ i18n.t().tabAdminCoupons }} ({{ coupons().length }})
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'settings'" class="sc-tab-btn" [class.active]="activeTab() === 'settings'" (click)="activeTab.set('settings')">
+      {{ i18n.t().tabAdminSettings }}
+    </button>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Loading Admin Operations...', 'جاري تحميل لوحة الإدارة...') }}</div>
+  } @else if (dashboard(); as dash) {
+    @if (activeTab() === 'overview') {
+      <div class="sc-kpi-grid">
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiGmv }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.grossMerchandiseVolume) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiNetVolume }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.netMerchandiseVolume) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiPlatformRevenue }}</small>
+          <strong class="mono">{{ i18n.formatUsd(dash.netPlatformCommission) }}</strong>
+        </div>
+        <div class="sc-card sc-kpi-card">
+          <small>{{ i18n.t().kpiPendingVendors }}</small>
+          <strong class="mono">{{ dash.pendingVendorsCount }}</strong>
+        </div>
+      </div>
+
+      @if (health(); as h) {
+        <div class="sc-card sc-panel sc-mt">
+          <h2>{{ i18n.t().infraHealthTitle }}</h2>
+          <div class="sc-chip-row">
+            <span
+              class="sc-badge"
+              [class.sc-badge-success]="h.status === 'Healthy'"
+              [class.sc-badge-warning]="h.status !== 'Healthy'">
+              {{ i18n.t().platformOperational }}: {{ h.status === 'Healthy' ? i18n.pick('Operational', 'يعمل بكفاءة') : i18n.pick('Degraded', 'تحت المراجعة') }}
+            </span>
+            <span class="sc-badge sc-badge-neutral mono">{{ i18n.t().statVendors }}: {{ h.approvedVendors }}</span>
+            <span class="sc-badge sc-badge-neutral mono">{{ i18n.t().statProducts }}: {{ h.activeProducts }}</span>
+            <span class="sc-badge sc-badge-brand mono">{{ i18n.pick('Total Orders', 'إجمالي الطلبات') }}: {{ h.totalOrders }}</span>
+          </div>
+        </div>
+      }
+
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.t().webhooksAuditTitle }}</h2>
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.pick('Gateway', 'البوابة') }}</th>
+                  <th>{{ i18n.pick('Event', 'الحدث') }}</th>
+                  <th>{{ i18n.pick('Processed', 'التوقيت') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (wh of dash.recentWebhooks; track wh.id) {
+                  <tr>
+                    <td><span class="sc-badge sc-badge-brand">{{ wh.provider }}</span></td>
+                    <td class="mono">{{ wh.eventType }}</td>
+                    <td>{{ i18n.formatDate(wh.processedAtUtc) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.t().outboxQueueTitle }}</h2>
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.pick('Event', 'الحدث') }}</th>
+                  <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                  <th>{{ i18n.pick('Attempts', 'المحاولات') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (ob of dash.recentOutboxMessages; track ob.id) {
+                  <tr>
+                    <td class="mono">{{ ob.eventType }}</td>
+                    <td>
+                      <span class="sc-badge" [class]="ob.processedAtUtc ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-warning'">
+                        {{ ob.processedAtUtc ? i18n.pick('Sent', 'تم الإرسال') : i18n.pick('Queued', 'بالانتظار') }}
+                      </span>
+                    </td>
+                    <td class="mono">{{ ob.retryCount }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    } @else if (activeTab() === 'users') {
+      <div class="sc-card sc-panel">
+        <div class="sc-section-head">
+          <h2>{{ i18n.t().tabAdminUsers }}</h2>
+          <input
+            type="search"
+            class="sc-input sc-filter-mini"
+            [ngModel]="userSearch()"
+            (ngModelChange)="userSearch.set($event)"
+            [placeholder]="i18n.pick('Search email, name, or role...', 'بحث بالبريد أو الاسم أو الدور...')" />
+        </div>
+        <div class="sc-table-wrap">
+          <table class="sc-table">
+            <thead>
+              <tr>
+                <th>{{ i18n.t().fullNameLabel }}</th>
+                <th>{{ i18n.t().emailLabel }}</th>
+                <th>{{ i18n.pick('Role', 'الدور') }}</th>
+                <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                <th>{{ i18n.pick('Actions', 'إجراءات') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (u of filteredUsers(); track u.id) {
+                <tr>
+                  <td>
+                    <strong>{{ u.fullName }}</strong>
+                    @if (u.id === auth.user()?.id) {
+                      <span class="sc-badge sc-badge-neutral">{{ i18n.pick('You', 'أنت') }}</span>
+                    }
+                  </td>
+                  <td class="mono">{{ u.email }}</td>
+                  <td><span class="sc-badge sc-badge-brand">{{ i18n.roleLabel(u.role) }}</span></td>
+                  <td>
+                    <span class="sc-badge" [class]="u.isActive ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-danger'">
+                      {{ u.isActive ? i18n.pick('Active', 'نشط') : i18n.pick('Deactivated', 'معطل') }}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      class="sc-btn sc-btn-sm"
+                      [disabled]="u.id === auth.user()?.id && u.isActive"
+                      [class]="u.isActive ? 'sc-btn sc-btn-danger sc-btn-sm' : 'sc-btn sc-btn-primary sc-btn-sm'"
+                      (click)="toggleUser(u)">
+                      {{ u.isActive ? i18n.pick('Deactivate', 'تعطيل') : i18n.pick('Activate', 'تفعيل') }}
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    } @else if (activeTab() === 'studios') {
+      <div class="sc-card sc-panel">
+        <h2>{{ i18n.t().vendorGovernanceTitle }}</h2>
+        <div class="sc-table-wrap">
+          <table class="sc-table">
+            <thead>
+              <tr>
+                <th>{{ i18n.pick('Studio', 'المتجر') }}</th>
+                <th>{{ i18n.pick('Slug', 'المعرّف') }}</th>
+                <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                <th>{{ i18n.t().commissionRate }} (%)</th>
+                <th>{{ i18n.pick('Governance Note', 'ملاحظة للمتجر') }}</th>
+                <th>{{ i18n.pick('Actions', 'إجراءات') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (v of dash.vendors; track v.id) {
+                <tr>
+                  <td><strong>{{ i18n.pick(v.nameEn, v.nameAr) }}</strong></td>
+                  <td class="mono">{{ v.slug }}</td>
+                  <td>
+                    <span
+                      class="sc-badge"
+                      [class.sc-badge-success]="v.status === 'Approved'"
+                      [class.sc-badge-warning]="v.status === 'Pending'"
+                      [class.sc-badge-danger]="v.status === 'Suspended'">
+                      {{ i18n.statusLabel(v.status) }}
+                    </span>
+                  </td>
+                  <td>
+                    <input type="number" min="0" max="50" step="1" class="sc-input mono sc-commission-input" [(ngModel)]="commissionDrafts[v.id]" />
+                  </td>
+                  <td>
+                    <input type="text" class="sc-input" [(ngModel)]="noteDrafts[v.id]" [placeholder]="i18n.pick('Optional note...', 'ملاحظة اختيارية...')" />
+                  </td>
+                  <td>
+                    <div class="sc-order-actions-inline">
+                      <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="review(v, true)">
+                        {{ i18n.t().approveStore }}
+                      </button>
+                      <button type="button" class="sc-btn sc-btn-danger sc-btn-sm" (click)="review(v, false)">
+                        {{ i18n.t().suspendStore }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    } @else if (activeTab() === 'catalog') {
+      <div class="sc-card sc-panel">
+        <div class="sc-section-head">
+          <h2>{{ i18n.t().tabAdminCatalog }}</h2>
+          <input
+            type="search"
+            class="sc-input sc-filter-mini"
+            [ngModel]="productSearch()"
+            (ngModelChange)="productSearch.set($event)"
+            [placeholder]="i18n.pick('Search SKU or product...', 'بحث بالرمز أو المنتج...')" />
+        </div>
+        <div class="sc-table-wrap">
+          <table class="sc-table">
+            <thead>
+              <tr>
+                <th>{{ i18n.pick('SKU', 'الرمز') }}</th>
+                <th>{{ i18n.pick('Product', 'المنتج') }}</th>
+                <th>{{ i18n.pick('Studio', 'المتجر') }}</th>
+                <th>{{ i18n.t().priceUsd }}</th>
+                <th>{{ i18n.pick('Stock', 'المخزون') }}</th>
+                <th>{{ i18n.pick('Moderation', 'الحالة') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of filteredProducts(); track p.id) {
+                <tr>
+                  <td class="mono">{{ p.sku }}</td>
+                  <td>{{ i18n.pick(p.nameEn, p.nameAr) }}</td>
+                  <td>{{ i18n.pick(p.vendorNameEn, p.vendorNameAr) }}</td>
+                  <td class="mono">{{ i18n.formatUsd(p.price) }}</td>
+                  <td class="mono">{{ p.availableQuantity }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="sc-btn sc-btn-sm"
+                      [class]="p.isActive ? 'sc-btn sc-btn-outline sc-btn-sm' : 'sc-btn sc-btn-primary sc-btn-sm'"
+                      (click)="toggleProduct(p)">
+                      {{ p.isActive ? i18n.pick('Visible · Hide', 'ظاهر · إخفاء') : i18n.pick('Hidden · Restore', 'مخفي · إظهار') }}
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    } @else if (activeTab() === 'orders') {
+      <div class="sc-card sc-panel">
+        <div class="sc-section-head">
+          <h2>{{ i18n.t().tabAdminOrders }}</h2>
+          <div class="sc-chip-row">
+            @for (st of ['ALL', 'Reserved', 'Paid', 'Completed', 'Cancelled', 'Refunded']; track st) {
+              <button
+                type="button"
+                class="sc-tab-btn"
+                [class.active]="orderStatusFilter() === st"
+                (click)="orderStatusFilter.set(st)">
+                {{ st === 'ALL' ? i18n.t().allCategories : i18n.statusLabel(st) }}
+              </button>
+            }
+          </div>
+        </div>
+        <div class="sc-table-wrap">
+          <table class="sc-table">
+            <thead>
+              <tr>
+                <th>{{ i18n.t().orderNumber }}</th>
+                <th>{{ i18n.pick('Customer', 'العميل') }}</th>
+                <th>{{ i18n.t().shippingCity }}</th>
+                <th>{{ i18n.pick('Coupon', 'كود الخصم') }}</th>
+                <th>{{ i18n.pick('Total', 'الإجمالي') }}</th>
+                <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                <th>{{ i18n.pick('Actions', 'إجراءات') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of filteredOrders(); track item.order.id) {
+                <tr>
+                  <td class="mono"><strong>{{ item.order.orderNumber }}</strong></td>
+                  <td>{{ item.customerName }} <small class="sc-muted-text">({{ item.customerEmail }})</small></td>
+                  <td>{{ item.order.shippingCity }}</td>
+                  <td class="mono">{{ item.order.couponCode || '—' }}</td>
+                  <td class="mono">{{ i18n.formatUsd(item.order.totalAmount) }}</td>
+                  <td><span [class]="orderStatusClass(item.order.status)">{{ i18n.statusLabel(item.order.status) }}</span></td>
+                  <td>
+                    <div class="sc-order-actions-inline">
+                      @for (sub of item.order.vendorOrders; track sub.id) {
+                        @if (sub.status === 'Paid' || sub.status === 'Processing' || sub.status === 'Shipped' || sub.status === 'Delivered') {
+                          <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="refundSubOrder(sub.id)">
+                            {{ i18n.pick('Refund', 'استرداد') }} {{ sub.subOrderNumber.split('-').pop() }}
+                          </button>
+                        }
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    } @else if (activeTab() === 'coupons') {
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.pick('Create Promo Code', 'إنشاء كود خصم جديد') }}</h2>
+          <form class="sc-form" (ngSubmit)="createCoupon()">
+            <label class="sc-field">
+              <span>{{ i18n.pick('Code', 'الكود') }}</span>
+              <input type="text" class="sc-input mono" name="newCouponCode" [(ngModel)]="newCouponCode" placeholder="SPRING20" required />
+            </label>
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.pick('Discount Type', 'نوع الخصم') }}</span>
+                <select class="sc-select" name="newCouponType" [(ngModel)]="newCouponType">
+                  <option value="Percentage">{{ i18n.pick('Percentage (%)', 'نسبة مئوية (%)') }}</option>
+                  <option value="FixedUsd">{{ i18n.pick('Fixed USD ($)', 'مبلغ ثابت ($)') }}</option>
+                </select>
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.pick('Discount Value', 'قيمة الخصم') }}</span>
+                <input type="number" min="1" class="sc-input mono" name="newCouponValue" [(ngModel)]="newCouponValue" required />
+              </label>
+            </div>
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.pick('Min Basket ($)', 'الحد الأدنى ($)') }}</span>
+                <input type="number" min="0" class="sc-input mono" name="newCouponMin" [(ngModel)]="newCouponMin" />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.pick('Max Redemptions', 'الحد الأقصى للاستخدام') }}</span>
+                <input type="number" min="1" class="sc-input mono" name="newCouponMaxUses" [(ngModel)]="newCouponMaxUses" />
+              </label>
+            </div>
+            <button type="submit" class="sc-btn sc-btn-primary">{{ i18n.pick('Create Coupon', 'إنشاء الكود') }}</button>
+          </form>
+        </div>
+
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.t().tabAdminCoupons }}</h2>
+          <div class="sc-table-wrap">
+            <table class="sc-table">
+              <thead>
+                <tr>
+                  <th>{{ i18n.pick('Code', 'الكود') }}</th>
+                  <th>{{ i18n.pick('Discount', 'الخصم') }}</th>
+                  <th>{{ i18n.pick('Uses', 'الاستخدام') }}</th>
+                  <th>{{ i18n.pick('Status', 'الحالة') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (c of coupons(); track c.id) {
+                  <tr>
+                    <td class="mono"><strong>{{ c.code }}</strong></td>
+                    <td class="mono">{{ c.discountType === 'Percentage' ? c.discountValue + '%' : '$' + c.discountValue }}</td>
+                    <td class="mono"><span dir="ltr">{{ c.timesUsed }} / {{ c.maxUses }}</span></td>
+                    <td>
+                      <button
+                        type="button"
+                        class="sc-btn sc-btn-sm"
+                        [class]="c.isActive ? 'sc-btn sc-btn-primary sc-btn-sm' : 'sc-btn sc-btn-outline sc-btn-sm'"
+                        (click)="toggleCoupon(c)">
+                        {{ c.isActive ? i18n.pick('Active', 'نشط') : i18n.pick('Paused', 'متوقف') }}
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    } @else {
+      <div class="sc-card sc-panel sc-settings-card">
+        <h2>{{ i18n.t().tabAdminSettings }}</h2>
+        <form class="sc-form" (ngSubmit)="savePlatformSettings()">
+          <div class="sc-three-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().commissionRate }} (%)</span>
+              <input type="number" min="0" max="50" class="sc-input mono" name="defComm" [(ngModel)]="defaultCommissionPct" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.pick('Hold Timeout (Min)', 'مدة حجز المخزون (دقيقة)') }}</span>
+              <input type="number" min="5" max="120" class="sc-input mono" name="holdMin" [(ngModel)]="platformSettings.reservationTimeoutMinutes" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.pick('USD → EGP Rate', 'سعر الصرف (EGP)') }}</span>
+              <input type="number" min="1" step="0.1" class="sc-input mono" name="egpRate" [(ngModel)]="platformSettings.usdToEgpRate" />
+            </label>
+          </div>
+
+          <label class="sc-field">
+            <span>{{ i18n.t().supportEmailLabel }}</span>
+            <input type="email" class="sc-input" name="platEmail" [(ngModel)]="platformSettings.supportEmail" />
+          </label>
+
+          <label class="sc-field">
+            <span>{{ i18n.pick('Announcement Banner (English)', 'شريط الإعلانات العلوي (بالإنجليزية)') }}</span>
+            <input type="text" class="sc-input" name="annEn" [(ngModel)]="platformSettings.announcementEn" />
+          </label>
+          <label class="sc-field">
+            <span>{{ i18n.pick('Announcement Banner (Arabic)', 'شريط الإعلانات العلوي (بالعربية)') }}</span>
+            <input type="text" class="sc-input" name="annAr" [(ngModel)]="platformSettings.announcementAr" />
+          </label>
+
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Show Top Storefront Announcement Banner', 'إظهار شريط الإعلانات أعلى المتجر') }}</span>
+            <input type="checkbox" name="annEnabled" [(ngModel)]="platformSettings.announcementEnabled" />
+          </label>
+
+          <div>
+            <button type="submit" class="sc-btn sc-btn-primary">{{ i18n.t().saveSettingsBtn }}</button>
+          </div>
+        </form>
+      </div>
+    }
+  }
+</section>

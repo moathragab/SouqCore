@@ -1,0 +1,173 @@
+using System.Text.Json;
+using SouqCore.Application.Abstractions;
+using SouqCore.Application.Common;
+using SouqCore.Application.Features.Admin;
+using SouqCore.Application.Features.Auth;
+using SouqCore.Application.Features.Carts;
+using SouqCore.Application.Features.Orders;
+using SouqCore.Application.Features.VendorStudio;
+using SouqCore.Domain.Common;
+using SouqCore.Domain.Entities;
+using SouqCore.Domain.Enums;
+
+namespace SouqCore.Tests.Application;
+
+public class AuditHardeningEdgeCaseTests
+{
+    [Fact]
+    public async Task RefreshToken_Rotation_And_Reuse_Attack_Detection_Revoke_All_Sessions()
+    {
+        using var harness = new TestAppHarness();
+        var session1 = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("sec@souqcore.dev", "Security Tester", "Strong123!"));
+
+        var session2 = await harness.Dispatcher.SendCommandAsync(
+            new RefreshTokenCommand(session1.Tokens.RefreshToken));
+        Assert.NotEqual(session1.Tokens.RefreshToken, session2.Tokens.RefreshToken);
+
+        // Replaying the old rotated refresh token triggers reuse attack detection
+        var reuseEx = await Assert.ThrowsAsync<UnauthorizedAppException>(() =>
+            harness.Dispatcher.SendCommandAsync(new RefreshTokenCommand(session1.Tokens.RefreshToken)));
+        Assert.Equal("REFRESH_TOKEN_REUSED", reuseEx.Code);
+
+        // Even session2's newer token must now be revoked!
+        var revokedEx = await Assert.ThrowsAsync<UnauthorizedAppException>(() =>
+            harness.Dispatcher.SendCommandAsync(new RefreshTokenCommand(session2.Tokens.RefreshToken)));
+        Assert.Equal("REFRESH_TOKEN_REUSED", revokedEx.Code);
+
+        // Normal login + logout revokes the refresh token cleanly
+        var session3 = await harness.Dispatcher.SendCommandAsync(new LoginCommand("sec@souqcore.dev", "Strong123!"));
+        await harness.Dispatcher.SendCommandAsync(new LogoutCommand(session3.Tokens.RefreshToken));
+        await Assert.ThrowsAsync<UnauthorizedAppException>(() =>
+            harness.Dispatcher.SendCommandAsync(new RefreshTokenCommand(session3.Tokens.RefreshToken)));
+    }
+
+    [Fact]
+    public async Task Google_OAuth_And_DemoAccounts_Query_Work_Cleanly()
+    {
+        using var harness = new TestAppHarness();
+        harness.Google.NextResult = new GoogleUserInfo("google-sub-123", "google.buyer@souqcore.dev", "Google Buyer");
+
+        var googleSession = await harness.Dispatcher.SendCommandAsync(
+            new GoogleLoginCommand("valid-google-id-token-12345"));
+        Assert.Equal(UserRole.Customer, googleSession.User.Role);
+        Assert.Equal("google.buyer@souqcore.dev", googleSession.User.Email);
+
+        var demos = await harness.Dispatcher.SendQueryAsync(new GetDemoAccountsQuery());
+        Assert.Contains(demos, d => d.Email == "google.buyer@souqcore.dev");
+
+        harness.DemoOptions.Enabled = false;
+        var emptyDemos = await harness.Dispatcher.SendQueryAsync(new GetDemoAccountsQuery());
+        Assert.Empty(emptyDemos);
+    }
+
+    [Fact]
+    public async Task Stripe_Failure_Compensates_Stock_And_Preserves_Cart()
+    {
+        using var harness = new TestAppHarness();
+        var admin = User.Create("admin@souqcore.dev", "Admin", "HASH::Admin123!", UserRole.Admin, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(admin);
+
+        var buyer = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("buyer@souqcore.dev", "Buyer", "Buyer123!"));
+        var vendor = await harness.Dispatcher.SendCommandAsync(
+            new RegisterVendorCommand("v@souqcore.dev", "Saga Owner", "Vendor123!", "shop-saga", "Shop", "متجر", "EN", "AR"));
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        await harness.Dispatcher.SendCommandAsync(new ReviewVendorStatusCommand(vendor.User.VendorStoreId!.Value, Approve: true));
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var product = await harness.Dispatcher.SendCommandAsync(
+            new CreateProductCommand("SAGA-01", "Camera", "كاميرا", "Photo", "EN", "AR", 500m, "USD", "cam.jpg", 2, 1));
+
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        await harness.Dispatcher.SendCommandAsync(new AddToCartCommand(product.Id, 2));
+
+        // Simulate Stripe outage during checkout
+        harness.Stripe.FailNextCreatePaymentIntent = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Dispatcher.SendCommandAsync(new CreateCheckoutCommand("Cairo", "Maadi", "idem-saga-001")));
+
+        // Stock must be fully restored and cart must remain intact!
+        var inv = await harness.Store.GetByProductIdAsync(product.Id);
+        Assert.Equal(2, inv!.AvailableQuantity);
+        Assert.Equal(0, inv.ReservedQuantity);
+
+        var cart = await harness.Dispatcher.SendQueryAsync(new GetMyCartQuery());
+        Assert.Equal(2, cart.TotalItemCount);
+    }
+
+    [Fact]
+    public async Task Late_Webhook_After_Expiry_AutoRefunds_And_Cancel_Order_And_PreShip_Refund_Restock()
+    {
+        using var harness = new TestAppHarness();
+        var admin = User.Create("admin@souqcore.dev", "Admin", "HASH::Admin123!", UserRole.Admin, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(admin);
+
+        var buyer = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("buyer@souqcore.dev", "Buyer", "Buyer123!"));
+        var vendor = await harness.Dispatcher.SendCommandAsync(
+            new RegisterVendorCommand("v@souqcore.dev", "Late Owner", "Vendor123!", "shop-late", "Shop", "متجر", "EN", "AR"));
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        await harness.Dispatcher.SendCommandAsync(new ReviewVendorStatusCommand(vendor.User.VendorStoreId!.Value, Approve: true));
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var product = await harness.Dispatcher.SendCommandAsync(
+            new CreateProductCommand("LATE-01", "Kettle", "إبريق", "Coffee", "EN", "AR", 90m, "USD", "k.jpg", 5, 1));
+
+        // 1) Duplicate ExplicitLines merge cleanly + Customer manual cancel restores stock
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        var cancelOrder = await harness.Dispatcher.SendCommandAsync(
+            new CreateCheckoutCommand(
+                "Cairo",
+                "Nasr City",
+                "idem-merge-1",
+                [new CheckoutLineRequest(product.Id, 1), new CheckoutLineRequest(product.Id, 2)]));
+        Assert.Single(cancelOrder.Order.VendorOrders.Single().Items);
+        Assert.Equal(3, cancelOrder.Order.VendorOrders.Single().Items.Single().Quantity);
+
+        var cancelled = await harness.Dispatcher.SendCommandAsync(new CancelMyOrderCommand(cancelOrder.Order.Id));
+        Assert.Equal(MasterOrderStatus.Cancelled, cancelled.Status);
+        Assert.Equal(5, (await harness.Store.GetByProductIdAsync(product.Id))!.AvailableQuantity);
+
+        // 2) Late webhook arriving after order was already cancelled triggers automatic refund
+        var latePayload = JsonSerializer.Serialize(new
+        {
+            id = "evt_late_001",
+            type = "payment_intent.succeeded",
+            paymentIntentId = cancelOrder.Order.StripePaymentIntentId
+        });
+        var lateRes = await harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(latePayload, "sig"));
+        Assert.True(lateRes.LatePaymentRefundTriggered);
+        Assert.Equal(1, harness.Stripe.RefundCallCount);
+
+        // 3) Paid order refunded before shipping restocks inventory & zeroes vendor net fees
+        var paidOrder = await harness.Dispatcher.SendCommandAsync(
+            new CreateCheckoutCommand("Cairo", "Maadi", "idem-restock-1", [new CheckoutLineRequest(product.Id, 2)]));
+        var payPayload = JsonSerializer.Serialize(new
+        {
+            id = "evt_pay_002",
+            type = "payment_intent.succeeded",
+            paymentIntentId = paidOrder.Order.StripePaymentIntentId
+        });
+        await harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(payPayload, "sig"));
+        Assert.Equal(3, (await harness.Store.GetByProductIdAsync(product.Id))!.AvailableQuantity);
+
+        var subId = paidOrder.Order.VendorOrders.Single().Id;
+        await harness.Dispatcher.SendCommandAsync(new RequestVendorOrderRefundCommand(subId));
+        Assert.Equal(5, (await harness.Store.GetByProductIdAsync(product.Id))!.AvailableQuantity);
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var vDash = await harness.Dispatcher.SendQueryAsync(new GetVendorDashboardQuery());
+        Assert.Equal(0m, vDash.NetBalance);
+        Assert.Equal(0m, vDash.TotalPlatformFees);
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        var aDash = await harness.Dispatcher.SendQueryAsync(new GetAdminDashboardQuery());
+        Assert.Equal(180m, aDash.GrossMerchandiseVolume);
+        Assert.Equal(180m, aDash.TotalRefundedVolume);
+        Assert.Equal(0m, aDash.NetMerchandiseVolume);
+        Assert.Equal(0m, aDash.NetPlatformCommission);
+    }
+}

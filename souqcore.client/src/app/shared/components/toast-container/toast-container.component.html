@@ -1,0 +1,19 @@
+<div class="sc-toast-stack" role="status" aria-live="polite">
+  @for (toast of toastService.toasts(); track toast.id) {
+    <div [class]="'sc-toast sc-toast-' + toast.tone">
+      <div class="sc-toast-content">
+        <strong>{{ toast.title }}</strong>
+        @if (toast.body) {
+          <p>{{ toast.body }}</p>
+        }
+      </div>
+      <button
+        type="button"
+        class="sc-toast-close"
+        aria-label="Close"
+        (click)="toastService.dismiss(toast.id)">
+        ×
+      </button>
+    </div>
+  }
+</div>

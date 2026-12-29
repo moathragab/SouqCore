@@ -1,0 +1,221 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <h1 class="serif-accent">{{ i18n.t().accountTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().accountSubtitle }}</p>
+    </div>
+    @if (auth.role() === 'Vendor') {
+      <a routerLink="/vendor" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().navVendorStudio }}</a>
+    }
+    @if (auth.role() === 'Admin') {
+      <a routerLink="/admin" class="sc-btn sc-btn-outline sc-btn-sm">{{ i18n.t().navAdminConsole }}</a>
+    }
+  </div>
+
+  <div class="sc-tab-bar" role="tablist">
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'profile'" class="sc-tab-btn" [class.active]="activeTab() === 'profile'" (click)="activeTab.set('profile')">
+      {{ i18n.t().tabProfile }}
+    </button>
+    @if (auth.role() === 'Customer') {
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'addresses'" class="sc-tab-btn" [class.active]="activeTab() === 'addresses'" (click)="activeTab.set('addresses')">
+        {{ i18n.t().tabAddresses }}
+      </button>
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'wishlist'" class="sc-tab-btn" [class.active]="activeTab() === 'wishlist'" (click)="activeTab.set('wishlist')">
+        {{ i18n.t().tabWishlist }} ({{ account.wishlistProducts().length }})
+      </button>
+    }
+    <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'security'" class="sc-tab-btn" [class.active]="activeTab() === 'security'" (click)="activeTab.set('security')">
+      {{ i18n.t().tabSecurity }}
+    </button>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Loading account settings...', 'جاري تحميل إعدادات الحساب...') }}</div>
+  } @else if (settings(); as s) {
+    @if (activeTab() === 'profile') {
+      <div class="sc-card sc-panel sc-account-card">
+        <form class="sc-form" (ngSubmit)="saveProfile()">
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().emailLabel }}</span>
+              <input type="email" class="sc-input" [value]="s.email" disabled />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().fullNameLabel }}</span>
+              <input type="text" class="sc-input" name="fullName" [(ngModel)]="fullName" required />
+            </label>
+          </div>
+
+          <div class="sc-two-col">
+            <label class="sc-field">
+              <span>{{ i18n.t().phoneLabel }}</span>
+              <input type="tel" class="sc-input mono" name="phoneNumber" [(ngModel)]="phoneNumber" placeholder="+20 100 000 0000" />
+            </label>
+            <label class="sc-field">
+              <span>{{ i18n.t().preferredLangLabel }}</span>
+              <select class="sc-select" name="lang" [(ngModel)]="preferredLanguage">
+                <option value="en">English (LTR)</option>
+                <option value="ar">العربية (RTL)</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="sc-switch-row">
+            <span>{{ i18n.t().notifyOrdersLabel }}</span>
+            <input type="checkbox" name="notifyOrders" [(ngModel)]="notifyOrderUpdates" />
+          </label>
+
+          <label class="sc-switch-row">
+            <span>{{ i18n.t().notifyPromosLabel }}</span>
+            <input type="checkbox" name="notifyPromos" [(ngModel)]="notifyPromotions" />
+          </label>
+
+          <div>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="saving()">
+              {{ i18n.t().saveSettingsBtn }}
+            </button>
+          </div>
+        </form>
+      </div>
+    } @else if (activeTab() === 'addresses') {
+      <div class="sc-two-pane-grid">
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.t().tabAddresses }}</h2>
+          @if (s.addresses.length === 0) {
+            <p class="sc-muted-text">{{ i18n.pick('No saved addresses yet.', 'لا توجد عناوين محفوظة بعد.') }}</p>
+          } @else {
+            <div class="sc-orders-stack">
+              @for (addr of s.addresses; track addr.id) {
+                <div class="sc-suborder-box">
+                  <div class="sc-suborder-top">
+                    <div>
+                      <strong>{{ addr.label }}</strong>
+                      @if (addr.isDefault) {
+                        <span class="sc-badge sc-badge-success sc-ms">{{ i18n.t().defaultAddressBadge }}</span>
+                      }
+                    </div>
+                    <div class="sc-order-actions-inline">
+                      @if (!addr.isDefault) {
+                        <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="setDefaultAddress(addr)">
+                          {{ i18n.t().defaultAddressBadge }}
+                        </button>
+                      }
+                      <button type="button" class="sc-btn sc-btn-danger sc-btn-sm" (click)="deleteAddress(addr.id)">
+                        {{ i18n.t().deleteBtn }}
+                      </button>
+                    </div>
+                  </div>
+                  <div class="sc-muted-text">{{ addr.recipientName }} · {{ addr.phone }}</div>
+                  <div>{{ addr.city }} — {{ addr.streetAddress }}</div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <div class="sc-card sc-panel">
+          <h2>{{ i18n.t().addAddressTitle }}</h2>
+          <form class="sc-form" (ngSubmit)="addAddress()">
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.t().addressLabelField }}</span>
+                <input type="text" class="sc-input" name="addrLabel" [(ngModel)]="addrLabel" required />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.t().recipientField }}</span>
+                <input type="text" class="sc-input" name="addrRecipient" [(ngModel)]="addrRecipient" required />
+              </label>
+            </div>
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.t().phoneLabel }}</span>
+                <input type="tel" class="sc-input mono" name="addrPhone" [(ngModel)]="addrPhone" required />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.t().shippingCity }}</span>
+                <input type="text" class="sc-input" name="addrCity" [(ngModel)]="addrCity" required />
+              </label>
+            </div>
+            <div class="sc-two-col">
+              <label class="sc-field">
+                <span>{{ i18n.t().shippingAddress }}</span>
+                <input type="text" class="sc-input" name="addrStreet" [(ngModel)]="addrStreet" required />
+              </label>
+              <label class="sc-field">
+                <span>{{ i18n.t().postalCodeField }}</span>
+                <input type="text" class="sc-input mono" name="addrPostal" [(ngModel)]="addrPostal" />
+              </label>
+            </div>
+            <label class="sc-checkbox-pill">
+              <input type="checkbox" name="addrDefault" [(ngModel)]="addrDefault" />
+              <span>{{ i18n.t().setDefaultLabel }}</span>
+            </label>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="saving()">
+              {{ i18n.t().saveAddressBtn }}
+            </button>
+          </form>
+        </div>
+      </div>
+    } @else if (activeTab() === 'wishlist') {
+      @if (account.wishlistProducts().length === 0) {
+        <div class="sc-card sc-empty-state">
+          <h3>{{ i18n.pick('Your wishlist is empty', 'قائمة المفضلة فارغة حالياً') }}</h3>
+          <a routerLink="/" class="sc-btn sc-btn-primary">{{ i18n.t().browseProducts }}</a>
+        </div>
+      } @else {
+        <div class="sc-wishlist-grid">
+          @for (item of account.wishlistProducts(); track item.id) {
+            <article class="sc-card sc-wish-card">
+              <a [routerLink]="['/product', item.id]" class="sc-wish-thumb">
+                <img [src]="item.imageUrl" [alt]="i18n.pick(item.nameEn, item.nameAr)" />
+              </a>
+              <div class="sc-wish-body">
+                <strong>{{ i18n.pick(item.nameEn, item.nameAr) }}</strong>
+                <span class="mono">{{ i18n.formatUsd(item.price) }}</span>
+                <div class="sc-order-actions-inline">
+                  <button
+                    type="button"
+                    class="sc-btn sc-btn-primary sc-btn-sm"
+                    [disabled]="item.availableQuantity === 0"
+                    (click)="moveWishlistToCart(item)">
+                    {{ i18n.t().addToCart }}
+                  </button>
+                  <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="removeWishlist(item.id)">
+                    {{ i18n.t().deleteBtn }}
+                  </button>
+                </div>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    } @else {
+      <div class="sc-card sc-panel sc-account-card">
+        <div class="sc-chip-row">
+          <span class="sc-badge" [class]="s.hasGoogleLinked ? 'sc-badge sc-badge-success' : 'sc-badge sc-badge-neutral'">
+            {{ s.hasGoogleLinked ? i18n.pick('Google Sign-In Linked', 'حساب Google مرتبط') : i18n.pick('Google Not Linked', 'Google غير مرتبط') }}
+          </span>
+          <span class="sc-badge sc-badge-brand">{{ i18n.roleLabel(s.role) }}</span>
+        </div>
+
+        <form class="sc-form sc-mt" (ngSubmit)="changePassword()">
+          @if (s.hasPassword) {
+            <label class="sc-field">
+              <span>{{ i18n.t().currentPasswordLabel }}</span>
+              <input type="password" class="sc-input" name="currentPassword" [(ngModel)]="currentPassword" required />
+            </label>
+          }
+          <label class="sc-field">
+            <span>{{ i18n.t().newPasswordLabel }}</span>
+            <input type="password" class="sc-input" name="newPassword" [(ngModel)]="newPassword" minlength="8" required />
+          </label>
+          <div>
+            <button type="submit" class="sc-btn sc-btn-primary" [disabled]="saving()">
+              {{ i18n.t().updatePasswordBtn }}
+            </button>
+          </div>
+        </form>
+      </div>
+    }
+  }
+</section>

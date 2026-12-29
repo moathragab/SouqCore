@@ -1,0 +1,111 @@
+.sc-auth-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.sc-auth-card,
+.sc-demo-card {
+  padding: 24px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.sc-tabs {
+  display: flex;
+  gap: 6px;
+  margin-block: 18px;
+  flex-wrap: wrap;
+}
+
+.sc-tabs button {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-alt);
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.sc-tabs button.active {
+  background: var(--brand-primary);
+  color: #ffffff;
+  border-color: var(--brand-primary);
+}
+
+.sc-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 20px;
+  color: var(--ink-muted);
+  font-size: 0.84rem;
+}
+
+.sc-divider::before,
+.sc-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.sc-google-btn-host {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.sc-demo-hint {
+  font-size: 0.78rem;
+  color: var(--brand-primary);
+  margin-block: 10px 14px;
+}
+
+.sc-demo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-demo-account-btn {
+  text-align: start;
+  width: 100%;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sc-demo-account-btn:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+}
+
+.sc-demo-acc-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sc-demo-email {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 960px) {
+  .sc-auth-layout {
+    grid-template-columns: 1fr;
+  }
+}

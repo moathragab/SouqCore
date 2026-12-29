@@ -1,0 +1,115 @@
+<section class="sc-container sc-section">
+  <div class="sc-section-head">
+    <div>
+      <h1 class="serif-accent">{{ i18n.t().ordersTitle }}</h1>
+      <p class="sc-muted-text">{{ i18n.t().ordersSubtitle }}</p>
+    </div>
+    <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="loadOrders()">
+      {{ i18n.pick('Refresh', 'تحديث') }}
+    </button>
+  </div>
+
+  @if (loading()) {
+    <div class="sc-card sc-empty-state">{{ i18n.pick('Loading orders...', 'جاري تحميل الطلبات...') }}</div>
+  } @else if (ordersList().length === 0) {
+    <div class="sc-card sc-empty-state">
+      <h3>{{ i18n.t().ordersEmptyTitle }}</h3>
+      <p>{{ i18n.t().ordersEmptyDesc }}</p>
+      <a routerLink="/" class="sc-btn sc-btn-primary">{{ i18n.t().browseProducts }}</a>
+    </div>
+  } @else {
+    <div class="sc-orders-stack">
+      @for (order of ordersList(); track order.id) {
+        <article class="sc-card sc-order-card">
+          <div class="sc-order-header">
+            <div>
+              <div class="sc-order-title-row">
+                <strong class="mono">{{ order.orderNumber }}</strong>
+                <span [class]="statusClass(order.status)">
+                  {{ i18n.statusLabel(order.status) }}
+                </span>
+                @if (order.couponCode && (order.discountAmount ?? 0) > 0) {
+                  <span class="sc-badge sc-badge-success mono">
+                    {{ order.couponCode }} · −{{ i18n.formatUsd(order.discountAmount!) }}
+                  </span>
+                }
+              </div>
+              <small class="sc-muted-text">
+                {{ i18n.t().placedOn }}: {{ i18n.formatDate(order.createdAtUtc) }} ·
+                {{ i18n.t().shippingTo }}: {{ order.shippingCity }}, {{ order.shippingAddress }}
+                @if (order.status === 'Reserved' || order.status === 'Pending') {
+                  · {{ i18n.pick('Hold expires', 'ينتهي الحجز') }}: {{ i18n.formatDate(order.reservationExpiresAtUtc) }}
+                }
+              </small>
+            </div>
+
+            <div class="sc-order-header-end">
+              <div class="mono sc-order-total">{{ i18n.formatUsd(order.totalAmount) }}</div>
+              @if (order.status === 'Reserved' || order.status === 'Pending') {
+                <div class="sc-order-actions-inline">
+                  @if (order.stripePaymentIntentId?.startsWith('pi_sim_')) {
+                    <button
+                      type="button"
+                      class="sc-btn sc-btn-primary sc-btn-sm"
+                      [disabled]="busyOrderId() === order.id"
+                      (click)="simulatePaid(order.id)">
+                      {{ i18n.t().completePendingPay }}
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="sc-btn sc-btn-danger sc-btn-sm"
+                    [disabled]="busyOrderId() === order.id"
+                    (click)="cancelOrder(order.id)">
+                    {{ i18n.t().cancelOrder }}
+                  </button>
+                </div>
+              }
+            </div>
+          </div>
+
+          <div class="sc-suborders-list">
+            @for (sub of order.vendorOrders; track sub.id) {
+              <div class="sc-suborder-box">
+                <div class="sc-suborder-top">
+                  <div>
+                    <strong>{{ i18n.pick(sub.vendorNameEn, sub.vendorNameAr) }}</strong>
+                    <span class="mono sc-sku-tag"> · {{ sub.subOrderNumber }}</span>
+                  </div>
+                  <div class="sc-suborder-right">
+                    @if (sub.trackingCode) {
+                      <span class="mono sc-badge sc-badge-neutral">
+                        {{ i18n.t().trackingCode }}: {{ sub.trackingCode }}
+                      </span>
+                    }
+                    <span [class]="statusClass(sub.status)">
+                      {{ i18n.statusLabel(sub.status) }}
+                    </span>
+                    @if (canRefund(sub)) {
+                      <button
+                        type="button"
+                        class="sc-btn sc-btn-outline sc-btn-sm"
+                        [disabled]="busyOrderId() === sub.id"
+                        (click)="refundSubOrder(sub.id)">
+                        {{ i18n.t().refundSubOrder }}
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                <div class="sc-suborder-items">
+                  @for (line of sub.items; track line.productId) {
+                    <div class="sc-suborder-line">
+                      <span>{{ i18n.pick(line.nameEn, line.nameAr) }} × {{ line.quantity }}</span>
+                      <span class="mono">{{ i18n.formatUsd(line.lineTotal) }}</span>
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </article>
+      }
+    </div>
+  }
+</section>

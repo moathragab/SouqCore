@@ -1,0 +1,18 @@
+<section class="sc-container sc-section">
+  <div class="sc-card sc-empty-state sc-callback-card">
+    <h1>{{ i18n.t().paymobConfirmTitle }}</h1>
+
+    @if (status() === 'checking') {
+      <p class="sc-muted-text">{{ i18n.t().paymobConfirmChecking }}</p>
+    } @else if (status() === 'success') {
+      <div class="sc-alert sc-alert-success">{{ i18n.t().paymobConfirmSuccess }}</div>
+      <a routerLink="/orders" class="sc-btn sc-btn-primary">{{ i18n.t().goToMyOrders }}</a>
+    } @else {
+      <div class="sc-alert sc-alert-warning">{{ errorMsg() || i18n.t().paymobConfirmFailed }}</div>
+      <div class="sc-hero-cta">
+        <a routerLink="/cart" class="sc-btn sc-btn-primary">{{ i18n.t().returnToBag }}</a>
+        <a routerLink="/orders" class="sc-btn sc-btn-outline">{{ i18n.t().goToMyOrders }}</a>
+      </div>
+    }
+  </div>
+</section>
