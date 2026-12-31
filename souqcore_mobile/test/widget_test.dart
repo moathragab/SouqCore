@@ -1,5 +1,13 @@
 import 'dart:convert';
-import 'package:flutter/widgets.dart' show AxisDirection, Scrollable;
+import 'package:flutter/widgets.dart'
+    show
+        AxisDirection,
+        Builder,
+        MediaQuery,
+        MediaQueryData,
+        Scrollable,
+        SizedBox,
+        Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -661,5 +669,36 @@ void main() {
       'latePaymentRefundTriggered': false,
     });
     expect(genuineSuccess.succeeded, isTrue);
+  });
+
+  testWidgets('WebMobileViewportFrame constrains desktop web to phone width while preserving narrow phones', (tester) async {
+    Size? observedSize;
+
+    Widget buildProbe({required Size screenSize}) {
+      return MediaQuery(
+        data: MediaQueryData(size: screenSize),
+        child: WebMobileViewportFrame(
+          forceDesktopFrame: true,
+          child: Builder(
+            builder: (context) {
+              observedSize = MediaQuery.sizeOf(context);
+              return const SizedBox.expand();
+            },
+          ),
+        ),
+      );
+    }
+
+    tester.view.physicalSize = const Size(1280, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(buildProbe(screenSize: const Size(1280, 840)));
+    expect(observedSize?.width, WebMobileViewportFrame.maxPhoneWidth);
+    expect(observedSize?.height, 812.0);
+
+    await tester.pumpWidget(buildProbe(screenSize: const Size(390, 844)));
+    expect(observedSize?.width, 390.0);
+    expect(observedSize?.height, 844.0);
   });
 }

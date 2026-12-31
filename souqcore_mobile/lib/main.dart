@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'core/app_state.dart';
 import 'core/theme.dart';
@@ -56,13 +58,73 @@ class _SouqCoreAppState extends State<SouqCoreApp> {
           debugShowCheckedModeBanner: false,
           title: 'SouqCore',
           theme: buildSouqCoreTheme(),
-          builder: (context, child) => Directionality(
-            textDirection: _state.isArabic ? TextDirection.rtl : TextDirection.ltr,
-            child: child ?? const SizedBox.shrink(),
+          builder: (context, child) => WebMobileViewportFrame(
+            child: Directionality(
+              textDirection: _state.isArabic ? TextDirection.rtl : TextDirection.ltr,
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
           home: SouqShell(state: _state),
         );
       },
+    );
+  }
+}
+
+/// Keeps Flutter Web anchored to a centered phone-sized viewport instead of stretching across desktop monitors.
+class WebMobileViewportFrame extends StatelessWidget {
+  static const double maxPhoneWidth = 430.0;
+  static const double maxPhoneHeight = 900.0;
+
+  final Widget child;
+  final bool forceDesktopFrame;
+
+  const WebMobileViewportFrame({
+    super.key,
+    required this.child,
+    this.forceDesktopFrame = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    if (!(kIsWeb || forceDesktopFrame) || mq.size.width <= maxPhoneWidth) {
+      return child;
+    }
+
+    final useBezelMargin = mq.size.height >= 780;
+    final frameHeight = useBezelMargin
+        ? math.min(mq.size.height - 28, maxPhoneHeight)
+        : mq.size.height;
+    final radius = useBezelMargin ? 30.0 : 0.0;
+
+    return ColoredBox(
+      color: SouqColors.bgSurfaceAlt,
+      child: Center(
+        child: Container(
+          width: maxPhoneWidth,
+          height: frameHeight,
+          decoration: BoxDecoration(
+            color: SouqColors.bgCanvas,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: SouqColors.borderStrong, width: 1),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x22171513),
+                blurRadius: 32,
+                offset: Offset(0, 14),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: MediaQuery(
+              data: mq.copyWith(size: Size(maxPhoneWidth, frameHeight)),
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
