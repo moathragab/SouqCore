@@ -14,13 +14,14 @@ Widget buildGoogleWebSignInButton({bool isArabic = false}) {
         size: web_only.GSIButtonSize.large,
         shape: web_only.GSIButtonShape.pill,
         text: web_only.GSIButtonText.continueWith,
-        minimumWidth: 220,
+        minimumWidth: 320,
         locale: locale,
       ),
     );
     return SizedBox(
       key: ValueKey('souq-gsi-web-$locale'),
-      height: 44,
+      width: double.infinity,
+      height: 46,
       child: Center(
         child: RepaintBoundary(
           child: web_only.renderButton(configuration: config),

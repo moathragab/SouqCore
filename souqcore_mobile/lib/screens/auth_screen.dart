@@ -259,20 +259,20 @@ class _AuthScreenState extends State<AuthScreen> {
                       tone: SouqBadgeTone.warning,
                     ),
                   ],
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   if (isRegister) ...[
                     TextField(
                       controller: _fullNameCtrl,
                       decoration: InputDecoration(labelText: t.pick('Full Name', 'الاسم الكامل')),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                   ],
                   TextField(
                     controller: _emailCtrl,
                     keyboardType: TextInputType.emailAddress,
                     decoration: InputDecoration(labelText: t.pick('Email', 'البريد الإلكتروني')),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _passwordCtrl,
                     obscureText: _obscurePassword,
@@ -286,8 +286,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                    ),
                     onPressed: _loading ? null : _submit,
                     child: _loading
                         ? const SizedBox(
@@ -302,12 +305,27 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                   ),
                   if (hasGoogle) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
+                    const Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: SouqColors.borderSubtle,
+                    ),
+                    const SizedBox(height: 16),
                     if (GoogleAuthService.supportsInteractiveButton)
-                      OutlinedButton.icon(
-                        onPressed: _loading ? null : _handleNativeGoogle,
-                        icon: const Icon(Icons.login_rounded, size: 18),
-                        label: Text(t.pick('Continue with Google', 'المتابعة باستخدام Google')),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: _loading ? null : _handleNativeGoogle,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(46),
+                            shape: const StadiumBorder(),
+                            side: const BorderSide(color: SouqColors.borderStrong),
+                          ),
+                          icon: const Icon(Icons.login_rounded, size: 18),
+                          label: Text(t.pick('Continue with Google', 'المتابعة باستخدام Google')),
+                        ),
                       )
                     else if (kIsWeb)
                       GoogleAuthService.buildWebButton(isArabic: widget.state.isArabic),
@@ -345,24 +363,46 @@ class _AuthScreenState extends State<AuthScreen> {
                       Column(
                         children: _demoCustomers.map((acc) {
                           return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              tileColor: SouqColors.bgCanvas,
-                              shape: RoundedRectangleBorder(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: SouqColors.bgCanvas,
                                 borderRadius: BorderRadius.circular(12),
-                                side: const BorderSide(color: SouqColors.borderSubtle),
+                                border: Border.all(color: SouqColors.borderSubtle),
                               ),
-                              title: Text(
-                                acc.fullName,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                              ),
-                              subtitle: Text(
-                                '${t.roleLabel(acc.role)}\n${acc.email}',
-                                style: const TextStyle(fontSize: 11.5),
-                              ),
-                              trailing: FilledButton(
-                                onPressed: _loading ? null : () => _runCustomerDemo(email: acc.email),
-                                child: Text(t.pick('Enter', 'دخول')),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          acc.fullName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${t.roleLabel(acc.role)} · ${acc.email}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 11.5, color: SouqColors.inkSecondary),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(68, 38),
+                                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    ),
+                                    onPressed: _loading ? null : () => _runCustomerDemo(email: acc.email),
+                                    child: Text(t.pick('Enter', 'دخول')),
+                                  ),
+                                ],
                               ),
                             ),
                           );
