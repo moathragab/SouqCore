@@ -63,6 +63,10 @@ internal sealed class RegisterCustomerHandler(
         if (settings is not null)
         {
             var cfg = await settings.GetAsync(ct);
+            if (cfg is { MaintenanceModeEnabled: true })
+            {
+                throw new ForbiddenAppException("MAINTENANCE_MODE", "Account registration is temporarily paused during scheduled maintenance.");
+            }
             if (cfg is { RegistrationOpen: false })
             {
                 throw new ForbiddenAppException("REGISTRATION_PAUSED", "New account registration is currently paused.");
@@ -141,12 +145,21 @@ internal sealed class RegisterVendorHandler(
 {
     public async Task<AuthSessionResponse> HandleAsync(RegisterVendorCommand command, CancellationToken ct)
     {
+        var defaultCommission = VendorStore.DefaultCommissionRate;
         if (settings is not null)
         {
             var cfg = await settings.GetAsync(ct);
+            if (cfg is { MaintenanceModeEnabled: true })
+            {
+                throw new ForbiddenAppException("MAINTENANCE_MODE", "Vendor registration is temporarily paused during scheduled maintenance.");
+            }
             if (cfg is { RegistrationOpen: false })
             {
                 throw new ForbiddenAppException("REGISTRATION_PAUSED", "New vendor registration is currently paused.");
+            }
+            if (cfg is not null && cfg.DefaultCommissionRate is >= 0m and <= 0.50m)
+            {
+                defaultCommission = cfg.DefaultCommissionRate;
             }
         }
 
@@ -178,6 +191,7 @@ internal sealed class RegisterVendorHandler(
             command.DescriptionEn,
             command.DescriptionAr,
             now,
+            commissionRate: defaultCommission,
             autoApprove: false);
 
         var tokens = jwtTokens.CreateTokens(user, store.Id);

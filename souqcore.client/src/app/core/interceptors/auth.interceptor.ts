@@ -44,7 +44,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               }
               return throwError(() => err);
             }
-            const retried = req.clone({
+            const retried = cloned.clone({
               setHeaders: { Authorization: `Bearer ${session.tokens.accessToken}` }
             });
             return next(retried);

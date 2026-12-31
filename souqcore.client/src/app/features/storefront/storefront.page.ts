@@ -46,6 +46,9 @@ export class StorefrontPage implements OnInit, OnDestroy {
   readonly pageSize = 12;
 
   readonly isPreviewRole = computed(() => this.auth.role() === 'Vendor' || this.auth.role() === 'Admin');
+  readonly pausedVendorIds = computed(
+    () => new Set(this.vendors().filter((v) => v.isAcceptingOrders === false).map((v) => v.id))
+  );
   readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalCount() / this.pageSize)));
   private searchDebounce: ReturnType<typeof setTimeout> | null = null;
 

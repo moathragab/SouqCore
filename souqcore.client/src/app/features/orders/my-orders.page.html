@@ -29,7 +29,7 @@
                   {{ i18n.statusLabel(order.status) }}
                 </span>
                 @if (order.couponCode && (order.discountAmount ?? 0) > 0) {
-                  <span class="sc-badge sc-badge-success mono">
+                  <span class="sc-badge sc-badge-success mono" dir="ltr">
                     {{ order.couponCode }} · −{{ i18n.formatUsd(order.discountAmount!) }}
                   </span>
                 }
@@ -47,7 +47,11 @@
               <div class="mono sc-order-total">{{ i18n.formatUsd(order.totalAmount) }}</div>
               @if (order.status === 'Reserved' || order.status === 'Pending') {
                 <div class="sc-order-actions-inline">
-                  @if (order.stripePaymentIntentId?.startsWith('pi_sim_')) {
+                  @if (order.stripePaymentIntentId?.startsWith('paymob:')) {
+                    <span class="sc-badge sc-badge-warning">
+                      {{ i18n.pick('Paymob (EGP) · Awaiting confirmation', 'Paymob (ج.م) · بانتظار تأكيد الدفع') }}
+                    </span>
+                  } @else if (canSimulatePayment(order)) {
                     <button
                       type="button"
                       class="sc-btn sc-btn-primary sc-btn-sm"

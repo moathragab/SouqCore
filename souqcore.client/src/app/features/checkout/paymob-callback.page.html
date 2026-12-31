@@ -7,6 +7,19 @@
     } @else if (status() === 'success') {
       <div class="sc-alert sc-alert-success">{{ i18n.t().paymobConfirmSuccess }}</div>
       <a routerLink="/orders" class="sc-btn sc-btn-primary">{{ i18n.t().goToMyOrders }}</a>
+    } @else if (status() === 'pending') {
+      <div class="sc-alert sc-alert-warning">
+        {{ i18n.pick('Your Paymob payment is still pending confirmation. Your order will update automatically once settled.', 'عملية الدفع عبر Paymob ما زالت قيد التأكيد، وسيتم تحديث طلبك تلقائياً فور اكتمالها.') }}
+      </div>
+      <a routerLink="/orders" class="sc-btn sc-btn-primary">{{ i18n.t().goToMyOrders }}</a>
+    } @else if (status() === 'refunded_late') {
+      <div class="sc-alert sc-alert-warning">
+        {{ i18n.pick('The 15-minute stock hold expired before payment settled, so an automatic refund was initiated for your protection.', 'انتهت مهلة حجز المخزون قبل وصول تأكيد الدفع، لذلك تم إطلاق استرداد تلقائي فوري لحماية مبلغك.') }}
+      </div>
+      <div class="sc-hero-cta">
+        <a routerLink="/cart" class="sc-btn sc-btn-primary">{{ i18n.t().returnToBag }}</a>
+        <a routerLink="/orders" class="sc-btn sc-btn-outline">{{ i18n.t().goToMyOrders }}</a>
+      </div>
     } @else {
       <div class="sc-alert sc-alert-warning">{{ errorMsg() || i18n.t().paymobConfirmFailed }}</div>
       <div class="sc-hero-cta">

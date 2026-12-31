@@ -246,12 +246,61 @@ public sealed class MasterOrder : AggregateRoot
     }
 
     /// <summary>
+    /// Computes the deterministic pro-rata customer payment share for a vendor sub-order,
+    /// ensuring partial refunds on coupon-discounted orders never exceed MasterOrder.TotalAmount.
+    /// </summary>
+    public decimal CalculateRefundableCustomerAmount(Guid vendorOrderId)
+    {
+        var target = GetVendorOrder(vendorOrderId);
+        if (DiscountAmount <= 0m)
+        {
+            return target.SubtotalAmount.Amount;
+        }
+
+        var ordered = _vendorOrders
+            .OrderBy(v => v.SubOrderNumber, StringComparer.Ordinal)
+            .ToList();
+        var grossSum = ordered.Sum(v => v.SubtotalAmount.Amount);
+        if (grossSum <= 0m)
+        {
+            return 0m;
+        }
+
+        var allocated = 0m;
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var current = ordered[i];
+            decimal share;
+            if (i == ordered.Count - 1)
+            {
+                share = Math.Max(0m, TotalAmount.Amount - allocated);
+            }
+            else
+            {
+                share = Math.Round(
+                    TotalAmount.Amount * (current.SubtotalAmount.Amount / grossSum),
+                    2,
+                    MidpointRounding.AwayFromZero);
+                allocated += share;
+            }
+
+            if (current.Id == vendorOrderId)
+            {
+                return share;
+            }
+        }
+
+        return target.SubtotalAmount.Amount;
+    }
+
+    /// <summary>
     /// Refunds a paid/fulfilled vendor sub-order and emits a financial reversal domain event.
     /// </summary>
     public VendorOrder RefundVendorOrder(Guid vendorOrderId, DateTimeOffset utcNow)
     {
         var subOrder = GetVendorOrder(vendorOrderId);
         var previous = subOrder.Status;
+        var refundableCustomerAmount = CalculateRefundableCustomerAmount(vendorOrderId);
         subOrder.TransitionTo(VendorOrderStatus.Refunded, null, utcNow);
         SyncStatusFromVendorOrders();
 
@@ -268,7 +317,7 @@ public sealed class MasterOrder : AggregateRoot
             subOrder.Id,
             Id,
             subOrder.VendorStoreId,
-            subOrder.SubtotalAmount.Amount,
+            refundableCustomerAmount,
             subOrder.SubtotalAmount.Currency,
             utcNow));
 

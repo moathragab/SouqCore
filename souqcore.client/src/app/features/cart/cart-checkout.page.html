@@ -200,10 +200,17 @@
                 </div>
 
                 <div class="sc-qty-stepper">
-                  <button type="button" (click)="changeQty(item, item.quantity - 1)" [disabled]="updatingId() === item.productId">−</button>
+                  <button
+                    type="button"
+                    [attr.aria-label]="i18n.pick('Decrease quantity', 'إنقاص الكمية')"
+                    (click)="changeQty(item, item.quantity - 1)"
+                    [disabled]="updatingId() === item.productId">
+                    −
+                  </button>
                   <span class="mono">{{ item.quantity }}</span>
                   <button
                     type="button"
+                    [attr.aria-label]="i18n.pick('Increase quantity', 'زيادة الكمية')"
                     (click)="changeQty(item, item.quantity + 1)"
                     [disabled]="updatingId() === item.productId || item.quantity >= item.availableStock">
                     +
@@ -228,7 +235,7 @@
           @if (appliedCoupon(); as cp) {
             <div class="sc-summary-line sc-discount-line">
               <span>{{ i18n.t().promoDiscountLabel }} ({{ cp.code }})</span>
-              <strong class="mono">−{{ i18n.formatUsd(cp.discountAmountUsd) }}</strong>
+              <strong class="mono" dir="ltr">−{{ i18n.formatUsd(cp.discountAmountUsd) }}</strong>
             </div>
           }
           <div class="sc-summary-line">
@@ -283,18 +290,30 @@
 
           <label class="sc-field">
             <span>{{ i18n.t().shippingCity }}</span>
-            <input type="text" class="sc-input" name="city" [(ngModel)]="shippingCity" required />
+            <input
+              type="text"
+              class="sc-input"
+              name="city"
+              [(ngModel)]="shippingCity"
+              [placeholder]="i18n.pick('e.g. Cairo', 'مثال: القاهرة')"
+              required />
           </label>
 
           <label class="sc-field">
             <span>{{ i18n.t().shippingAddress }}</span>
-            <input type="text" class="sc-input" name="address" [(ngModel)]="shippingAddress" required />
+            <input
+              type="text"
+              class="sc-input"
+              name="address"
+              [(ngModel)]="shippingAddress"
+              [placeholder]="i18n.pick('Street, building, apartment', 'الشارع، المبنى، الشقة')"
+              required />
           </label>
 
           <div class="sc-field">
             <span>{{ i18n.t().paymentMethod }}</span>
             <div class="sc-provider-list">
-              @if (config.config().paymobEnabled) {
+              @if (supportedProviders().includes('Paymob')) {
                 <label class="sc-provider-option" [class.selected]="selectedProvider() === 'Paymob'">
                   <input
                     type="radio"
@@ -310,7 +329,7 @@
                 </label>
               }
 
-              @if (config.config().enabledPaymentProviders.includes('Simulation')) {
+              @if (supportedProviders().includes('Simulation')) {
                 <label class="sc-provider-option" [class.selected]="selectedProvider() === 'Simulation'">
                   <input
                     type="radio"
@@ -325,7 +344,7 @@
                 </label>
               }
 
-              @if (config.config().enabledPaymentProviders.length === 0) {
+              @if (supportedProviders().length === 0) {
                 <div class="sc-alert sc-alert-warning">
                   {{ i18n.pick('All payment gateways are temporarily paused by system administration.', 'جميع بوابات الدفع متوقفة مؤقتاً من إدارة النظام.') }}
                 </div>
@@ -337,7 +356,7 @@
             <div class="sc-alert sc-alert-warning">{{ i18n.pick('Checkout is temporarily paused during system maintenance.', 'إتمام الطلبات متوقف مؤقتاً أثناء الصيانة.') }}</div>
           }
 
-          <button type="submit" class="sc-btn sc-btn-primary" [disabled]="submitting() || config.config().maintenanceModeEnabled || config.config().enabledPaymentProviders.length === 0">
+          <button type="submit" class="sc-btn sc-btn-primary" [disabled]="submitting() || config.config().maintenanceModeEnabled || supportedProviders().length === 0">
             {{ submitting() ? i18n.t().processingCheckout : i18n.t().checkoutSubmit }}
           </button>
         </form>

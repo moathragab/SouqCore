@@ -167,6 +167,7 @@
   height: 390px;
   background: linear-gradient(90deg, #efebe2 25%, #f7f4ed 50%, #efebe2 75%);
   background-size: 200% 100%;
+  animation: scShimmer 1.4s ease-in-out infinite;
 }
 
 .sc-product-card {

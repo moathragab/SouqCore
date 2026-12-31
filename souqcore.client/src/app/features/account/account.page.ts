@@ -165,18 +165,30 @@ export class AccountPage implements OnInit {
   }
 
   changePassword(): void {
+    const email = this.auth.user()?.email ?? this.settings()?.email ?? '';
+    const nextPassword = this.newPassword;
     this.saving.set(true);
-    this.account.changePassword(this.currentPassword, this.newPassword).subscribe({
+    this.account.changePassword(this.currentPassword, nextPassword).subscribe({
       next: () => {
-        this.saving.set(false);
         this.currentPassword = '';
         this.newPassword = '';
-        this.account.refreshNotifications();
-        this.toast.show(
-          this.i18n.t().tabSecurity,
-          'success',
-          this.i18n.pick('Password updated successfully.', 'تم تحديث كلمة المرور بنجاح.')
-        );
+        const finish = () => {
+          this.saving.set(false);
+          this.account.refreshNotifications();
+          this.toast.show(
+            this.i18n.t().tabSecurity,
+            'success',
+            this.i18n.pick('Password updated successfully.', 'تم تحديث كلمة المرور بنجاح.')
+          );
+        };
+        if (email && nextPassword) {
+          this.auth.login(email, nextPassword).subscribe({
+            next: () => finish(),
+            error: () => finish()
+          });
+        } else {
+          finish();
+        }
       },
       error: (err) => {
         this.saving.set(false);

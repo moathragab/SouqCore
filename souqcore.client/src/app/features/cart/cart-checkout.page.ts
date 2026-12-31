@@ -54,17 +54,30 @@ export class CartCheckoutPage implements OnInit, OnDestroy {
   readonly couponError = signal<string | null>(null);
   readonly checkingCoupon = signal(false);
 
-  shippingCity = 'Cairo';
-  shippingAddress = '15 Gezira St, Zamalek';
+  shippingCity = '';
+  shippingAddress = '';
 
   readonly cardHolder = signal(this.auth.user()?.fullName ?? '');
   readonly cardNumber = signal('');
   readonly cardExpiry = signal('');
   readonly cardCvv = signal('');
 
+  readonly supportedProviders = computed<string[]>(() => {
+    const cfg = this.config.config();
+    const out: string[] = [];
+    if (cfg.paymobEnabled && cfg.enabledPaymentProviders.includes('Paymob')) out.push('Paymob');
+    if (cfg.enabledPaymentProviders.includes('Simulation')) out.push('Simulation');
+    return out;
+  });
+
+  readonly isHoldExpired = computed(() => this.holdRemainingLabel() === '00:00');
+
   readonly netPayableUsd = computed(() => {
     const raw = this.cart.cart()?.totalAmount ?? 0;
-    const discount = this.appliedCoupon()?.discountAmountUsd ?? 0;
+    const discount =
+      this.config.config().promoCodesEnabled !== false
+        ? (this.appliedCoupon()?.discountAmountUsd ?? 0)
+        : 0;
     return Math.max(0, raw - discount);
   });
 
@@ -82,18 +95,27 @@ export class CartCheckoutPage implements OnInit, OnDestroy {
 
   constructor() {
     effect(() => {
-      const enabled = this.config.config().enabledPaymentProviders;
+      const supported = this.supportedProviders();
       const current = this.selectedProvider();
-      if (enabled.length > 0 && !enabled.includes(current)) {
-        this.selectedProvider.set(enabled[0]);
+      if (supported.length > 0 && !supported.includes(current)) {
+        this.selectedProvider.set(supported[0]);
+      }
+    });
+
+    effect(() => {
+      if (this.config.config().promoCodesEnabled === false && this.appliedCoupon() !== null) {
+        this.appliedCoupon.set(null);
+        this.couponError.set(null);
+        this.promoInput = '';
       }
     });
   }
 
   private resolveDefaultProvider(): string {
-    const enabled = this.config.config().enabledPaymentProviders;
-    if (enabled.includes('Paymob') && this.config.config().paymobEnabled) return 'Paymob';
-    return enabled[0] ?? 'Simulation';
+    const cfg = this.config.config();
+    if (cfg.paymobEnabled && cfg.enabledPaymentProviders.includes('Paymob')) return 'Paymob';
+    if (cfg.enabledPaymentProviders.includes('Simulation')) return 'Simulation';
+    return '';
   }
 
   ngOnDestroy(): void {
@@ -142,6 +164,11 @@ export class CartCheckoutPage implements OnInit, OnDestroy {
 
   onSelectAddress(addressId: string): void {
     this.selectedAddressId.set(addressId);
+    if (addressId === 'custom') {
+      this.shippingCity = '';
+      this.shippingAddress = '';
+      return;
+    }
     const match = this.savedAddresses().find((a) => a.id === addressId);
     if (match) {
       this.shippingCity = match.city;
@@ -225,7 +252,7 @@ export class CartCheckoutPage implements OnInit, OnDestroy {
         idempotencyKey,
         paymentProvider: provider,
         returnUrl,
-        couponCode: this.appliedCoupon()?.code ?? null
+        couponCode: this.config.config().promoCodesEnabled !== false ? (this.appliedCoupon()?.code ?? null) : null
       })
       .subscribe({
         next: (res) => {

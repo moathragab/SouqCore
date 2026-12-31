@@ -21,20 +21,20 @@
       <div class="sc-alert sc-alert-danger">{{ i18n.t().vendorSuspendedBanner }}</div>
     }
 
-    <div class="sc-tab-bar">
-      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'overview'" (click)="activeTab.set('overview')">
+    <div class="sc-tab-bar" role="tablist">
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'overview'" class="sc-tab-btn" [class.active]="activeTab() === 'overview'" (click)="activeTab.set('overview')">
         {{ i18n.t().tabVendorOverview }}
       </button>
-      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'catalog'" class="sc-tab-btn" [class.active]="activeTab() === 'catalog'" (click)="activeTab.set('catalog')">
         {{ i18n.t().tabVendorCatalog }} ({{ dash.products.length }})
       </button>
-      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'orders'" (click)="activeTab.set('orders')">
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'orders'" class="sc-tab-btn" [class.active]="activeTab() === 'orders'" (click)="activeTab.set('orders')">
         {{ i18n.t().tabVendorOrders }} ({{ dash.subOrders.length }})
       </button>
-      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'finance'" (click)="activeTab.set('finance')">
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'finance'" class="sc-tab-btn" [class.active]="activeTab() === 'finance'" (click)="activeTab.set('finance')">
         {{ i18n.t().tabVendorFinance }}
       </button>
-      <button type="button" class="sc-tab-btn" [class.active]="activeTab() === 'settings'" (click)="activeTab.set('settings')">
+      <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'settings'" class="sc-tab-btn" [class.active]="activeTab() === 'settings'" (click)="activeTab.set('settings')">
         {{ i18n.t().tabVendorSettings }}
       </button>
     </div>
@@ -42,7 +42,7 @@
     @if (activeTab() === 'overview') {
       <div class="sc-kpi-grid">
         <div class="sc-card sc-kpi-card">
-          <small>{{ i18n.t().kpiNetBalance }}</small>
+          <small>{{ i18n.pick('Net Balance', 'صافي الرصيد') }} ({{ ((1 - (dash.commissionRate ?? 0.1)) * 100).toFixed(0) }}%)</small>
           <strong class="mono">{{ i18n.formatUsd(dash.netBalance) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
@@ -50,7 +50,7 @@
           <strong class="mono">{{ i18n.formatUsd(dash.grossSales) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
-          <small>{{ i18n.t().kpiPlatformFees }}</small>
+          <small>{{ i18n.pick('Platform Fees', 'عمولة المنصة') }} ({{ ((dash.commissionRate ?? 0.1) * 100).toFixed(0) }}%)</small>
           <strong class="mono">{{ i18n.formatUsd(dash.totalPlatformFees) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
@@ -78,8 +78,8 @@
           <p class="sc-muted-text">{{ i18n.pick(dash.store.descriptionEn, dash.store.descriptionAr) }}</p>
           <div class="sc-chip-row sc-mt">
             <span class="sc-badge sc-badge-success">{{ i18n.statusLabel(dash.store.status) }}</span>
-            <span class="sc-badge sc-badge-neutral mono">SLA: {{ dash.store.estimatedShippingDays ?? 2 }}d</span>
-            <span class="sc-badge sc-badge-neutral mono">{{ i18n.t().returnPolicyLabel }}: {{ dash.store.returnPolicyDays ?? 14 }}d</span>
+            <span class="sc-badge sc-badge-neutral mono">{{ i18n.pick('Ships in', 'الشحن خلال') }} {{ dash.store.estimatedShippingDays ?? 2 }} {{ i18n.pick('days', 'أيام') }}</span>
+            <span class="sc-badge sc-badge-neutral mono">{{ i18n.t().returnPolicyLabel }}: {{ dash.store.returnPolicyDays ?? 14 }} {{ i18n.pick('days', 'يوم') }}</span>
             <span class="sc-badge" [class]="dash.store.isAcceptingOrders === false ? 'sc-badge sc-badge-danger' : 'sc-badge sc-badge-brand'">
               {{ dash.store.isAcceptingOrders === false ? i18n.pick('Paused', 'متوقف مؤقتاً') : i18n.pick('Accepting Orders', 'يستقبل الطلبات') }}
             </span>
@@ -258,7 +258,7 @@
         <div class="sc-section-head">
           <h2>{{ i18n.t().vendorOrdersQueue }}</h2>
           <div class="sc-chip-row">
-            @for (st of ['ALL', 'Paid', 'Processing', 'Shipped', 'Delivered', 'Refunded']; track st) {
+            @for (st of ['ALL', 'Reserved', 'Paid', 'Processing', 'Shipped', 'Delivered', 'Cancelled', 'Refunded']; track st) {
               <button
                 type="button"
                 class="sc-tab-btn"
@@ -324,7 +324,7 @@
     } @else if (activeTab() === 'finance') {
       <div class="sc-kpi-grid sc-mb">
         <div class="sc-card sc-kpi-card">
-          <small>{{ i18n.t().kpiNetBalance }}</small>
+          <small>{{ i18n.pick('Net Balance', 'صافي الرصيد') }} ({{ ((1 - (dash.commissionRate ?? 0.1)) * 100).toFixed(0) }}%)</small>
           <strong class="mono">{{ i18n.formatUsd(dash.netBalance) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
@@ -332,7 +332,7 @@
           <strong class="mono">{{ i18n.formatUsd(dash.grossSales) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
-          <small>{{ i18n.t().kpiPlatformFees }}</small>
+          <small>{{ i18n.pick('Platform Fees', 'عمولة المنصة') }} ({{ ((dash.commissionRate ?? 0.1) * 100).toFixed(0) }}%)</small>
           <strong class="mono">{{ i18n.formatUsd(dash.totalPlatformFees) }}</strong>
         </div>
         <div class="sc-card sc-kpi-card">
@@ -357,9 +357,13 @@
               @for (entry of dash.ledgerEntries; track entry.id) {
                 <tr>
                   <td><span class="sc-badge sc-badge-neutral">{{ i18n.statusLabel(entry.entryType) }}</span></td>
-                  <td class="mono">{{ i18n.formatUsd(entry.signedAmount) }}</td>
+                  <td class="mono" dir="ltr">{{ i18n.formatUsd(entry.signedAmount) }}</td>
                   <td class="mono">{{ entry.referenceId }}</td>
                   <td>{{ i18n.formatDate(entry.createdAtUtc) }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="4" class="sc-muted-text">{{ i18n.pick('No ledger entries recorded yet.', 'لا توجد قيود مالية مسجلة بعد.') }}</td>
                 </tr>
               }
             </tbody>

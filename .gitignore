@@ -2,17 +2,22 @@
 bin/
 obj/
 .vs/
+.vscode/
+.idea/
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
 publish/
+TestResults/
+*.trx
 
 ## Environment & Secrets
 .env
 .env.*
 !.env.example
 appsettings.Local.json
+appsettings.*.Local.json
 SouqCore.Server/wwwroot/uploads/
 SouqCore.Server/App_Data/
 
@@ -36,6 +41,7 @@ souqcore_mobile/android/key.properties
 *.keystore
 souqcore_mobile/**/*.apk
 souqcore_mobile/**/*.aab
+souqcore_mobile/ios/Pods/
 
 ## Logs & OS
 logs/

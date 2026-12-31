@@ -5,7 +5,7 @@
       <h1 class="serif-accent sc-hero-title">{{ i18n.t().heroTitle }}</h1>
       <p class="sc-hero-subtitle">{{ i18n.t().heroSubtitle }}</p>
       <div class="sc-hero-cta">
-        <a href="#catalog" class="sc-btn sc-btn-primary">{{ i18n.t().heroExploreBtn }}</a>
+        <a routerLink="/" fragment="catalog" class="sc-btn sc-btn-primary">{{ i18n.t().heroExploreBtn }}</a>
         @if (!auth.isAuthenticated()) {
           <a routerLink="/auth" class="sc-btn sc-btn-outline">{{ i18n.t().heroVendorBtn }}</a>
         } @else if (auth.role() === 'Vendor') {
@@ -76,7 +76,12 @@
         class="sc-studio-card"
         [class.active]="selectedVendorId() === vendor.id"
         (click)="selectVendor(vendor.id)">
-        <strong>{{ i18n.pick(vendor.nameEn, vendor.nameAr) }}</strong>
+        <strong>
+          {{ i18n.pick(vendor.nameEn, vendor.nameAr) }}
+          @if (vendor.isAcceptingOrders === false) {
+            <span class="sc-badge sc-badge-warning">{{ i18n.pick('Paused', 'متوقف مؤقتاً') }}</span>
+          }
+        </strong>
         <span>{{ i18n.pick(vendor.descriptionEn, vendor.descriptionAr) }}</span>
       </button>
     }
@@ -232,9 +237,9 @@
                 <button
                   type="button"
                   class="sc-btn sc-btn-primary sc-btn-sm sc-flex-1"
-                  [disabled]="product.availableQuantity === 0 || addingId() === product.id"
+                  [disabled]="product.availableQuantity === 0 || pausedVendorIds().has(product.vendorStoreId) || addingId() === product.id"
                   (click)="addToCart(product)">
-                  {{ addingId() === product.id ? i18n.t().adding : i18n.t().addToCart }}
+                  {{ pausedVendorIds().has(product.vendorStoreId) ? i18n.pick('Studio Paused', 'المتجر متوقف') : (addingId() === product.id ? i18n.t().adding : i18n.t().addToCart) }}
                 </button>
               } @else if (auth.role() === 'Vendor' && product.vendorStoreId === auth.user()?.vendorStoreId) {
                 <a

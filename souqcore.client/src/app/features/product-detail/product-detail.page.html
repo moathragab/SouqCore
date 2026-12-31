@@ -1,6 +1,12 @@
 <section class="sc-container sc-section">
   <a routerLink="/" class="sc-back-link">{{ i18n.isRtl() ? '→' : '←' }} {{ i18n.t().backToCatalog }}</a>
 
+  @if (config.config().maintenanceModeEnabled) {
+    <div class="sc-alert sc-alert-warning">
+      {{ i18n.pick('Scheduled Maintenance Active — Browsing remains available while checkout is temporarily paused.', 'صيانة مجدولة نشطة — التصفح متاح حالياً بينما تم إيقاف إتمام الطلبات مؤقتاً.') }}
+    </div>
+  }
+
   @if (loading()) {
     <div class="sc-card sc-empty-state">{{ i18n.pick('Loading product studio details...', 'جاري تحميل تفاصيل المنتج...') }}</div>
   } @else if (product(); as item) {
@@ -42,7 +48,7 @@
           </div>
           <div>
             <small>{{ i18n.t().returnPolicyLabel }}</small>
-            <strong class="mono">{{ item.returnPolicyDays ?? 14 }} {{ i18n.pick('Days', 'يوم') }} · {{ i18n.pick('Ships in', 'الشحن خلال') }} {{ item.estimatedShippingDays ?? 2 }}d</strong>
+            <strong class="mono">{{ item.returnPolicyDays ?? 14 }} {{ i18n.pick('Days', 'يوم') }} · {{ i18n.pick('Ships in', 'الشحن خلال') }} {{ item.estimatedShippingDays ?? 2 }} {{ i18n.pick('days', 'أيام') }}</strong>
           </div>
         </div>
 
@@ -55,9 +61,9 @@
         <div class="sc-detail-actions">
           @if (!isPreviewRole()) {
             <div class="sc-qty-stepper">
-              <button type="button" (click)="adjustQty(-1)" [disabled]="qty() <= 1">−</button>
+              <button type="button" [attr.aria-label]="i18n.pick('Decrease quantity', 'إنقاص الكمية')" (click)="adjustQty(-1)" [disabled]="qty() <= 1">−</button>
               <span class="mono">{{ qty() }}</span>
-              <button type="button" (click)="adjustQty(1)" [disabled]="qty() >= maxSelectable(item)">+</button>
+              <button type="button" [attr.aria-label]="i18n.pick('Increase quantity', 'زيادة الكمية')" (click)="adjustQty(1)" [disabled]="qty() >= maxSelectable(item)">+</button>
             </div>
 
             <button

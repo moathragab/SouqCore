@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using SouqCore.Application.Abstractions;
 using SouqCore.Application.Features.Orders;
+using SouqCore.Domain.Common;
 using SouqCore.Domain.Enums;
 using SouqCore.Server.Security;
 
@@ -13,7 +14,10 @@ namespace SouqCore.Server.Controllers.v1;
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/orders")]
 [Produces("application/json")]
-public sealed class OrdersController(IDispatcher dispatcher) : ControllerBase
+public sealed class OrdersController(
+    IDispatcher dispatcher,
+    IConfiguration configuration,
+    IHostEnvironment hostEnvironment) : ControllerBase
 {
     public sealed record CreateCheckoutRequest(
         string ShippingCity,
@@ -38,6 +42,8 @@ public sealed class OrdersController(IDispatcher dispatcher) : ControllerBase
             ? idempotencyKeyHeader.Trim()
             : request.IdempotencyKey?.Trim() ?? string.Empty;
 
+        ValidateReturnUrlIfPresent(request.ReturnUrl);
+
         var result = await dispatcher.SendCommandAsync(
             new CreateCheckoutCommand(
                 request.ShippingCity,
@@ -58,6 +64,7 @@ public sealed class OrdersController(IDispatcher dispatcher) : ControllerBase
 
     [HttpPost("{masterOrderId:guid}/simulate-payment")]
     [Authorize(Policy = SecurityPolicyNames.CustomerOnly)]
+    [EnableRateLimiting("checkout")]
     [ProducesResponseType<WebhookProcessResult>(StatusCodes.Status200OK)]
     public async Task<ActionResult<WebhookProcessResult>> SimulatePayment(
         Guid masterOrderId,
@@ -72,6 +79,7 @@ public sealed class OrdersController(IDispatcher dispatcher) : ControllerBase
 
     [HttpPost("paymob/confirm")]
     [AllowAnonymous]
+    [EnableRateLimiting("checkout")]
     [ProducesResponseType<WebhookProcessResult>(StatusCodes.Status200OK)]
     public async Task<ActionResult<WebhookProcessResult>> ConfirmPaymobCallback(
         [FromBody] Dictionary<string, string> queryParams,
@@ -101,10 +109,52 @@ public sealed class OrdersController(IDispatcher dispatcher) : ControllerBase
 
     [HttpPost("vendor-orders/{vendorOrderId:guid}/refund")]
     [Authorize(Roles = $"{nameof(UserRole.Customer)},{nameof(UserRole.Admin)}")]
+    [EnableRateLimiting("checkout")]
     [ProducesResponseType<MasterOrderDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<MasterOrderDto>> RefundVendorOrder(Guid vendorOrderId, CancellationToken ct)
     {
         var order = await dispatcher.SendCommandAsync(new RequestVendorOrderRefundCommand(vendorOrderId), ct);
         return Ok(order);
+    }
+
+    private void ValidateReturnUrlIfPresent(string? returnUrl)
+    {
+        if (string.IsNullOrWhiteSpace(returnUrl)) return;
+        var trimmed = returnUrl.Trim();
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new DomainRuleViolationException("INVALID_RETURN_URL", "Return URL must be a valid HTTP/HTTPS URL.");
+        }
+
+        var origin = $"{uri.Scheme}://{uri.Authority}";
+        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+            ?? ["https://localhost:4200", "http://localhost:4200"];
+
+        if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!hostEnvironment.IsProduction() &&
+            (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals("10.0.2.2", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (Request.Host.HasValue &&
+            string.Equals(uri.Authority, Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        throw new DomainRuleViolationException("INVALID_RETURN_URL", "Return URL origin is not permitted.");
     }
 }

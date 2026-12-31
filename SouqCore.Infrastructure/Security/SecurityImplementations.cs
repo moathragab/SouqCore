@@ -115,16 +115,26 @@ internal sealed class GoogleTokenValidator(IConfiguration configuration) : IGoog
 {
     public async Task<GoogleUserInfo?> ValidateIdTokenAsync(string idToken, CancellationToken ct)
     {
-        var clientId = configuration["Google:ClientId"];
-        if (string.IsNullOrWhiteSpace(clientId)) return null;
+        var audiences = new[]
+        {
+            configuration["Google:ClientId"],
+            configuration["Google:AndroidClientId"],
+            configuration["Google:IosClientId"]
+        }
+        .Where(x => !string.IsNullOrWhiteSpace(x))
+        .Select(x => x!.Trim())
+        .Distinct(StringComparer.Ordinal)
+        .ToArray();
+
+        if (audiences.Length == 0) return null;
 
         try
         {
             var payload = await GoogleJsonWebSignature.ValidateAsync(
                 idToken,
-                new GoogleJsonWebSignature.ValidationSettings { Audience = [clientId] });
+                new GoogleJsonWebSignature.ValidationSettings { Audience = audiences });
 
-            if (payload is null || string.IsNullOrWhiteSpace(payload.Email)) return null;
+            if (payload is null || string.IsNullOrWhiteSpace(payload.Email) || !payload.EmailVerified) return null;
             return new GoogleUserInfo(payload.Subject, payload.Email, payload.Name ?? payload.Email);
         }
         catch

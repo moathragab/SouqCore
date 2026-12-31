@@ -107,7 +107,7 @@ public sealed class PaymobAndConfigTests(SouqCoreApiFactory baseFactory)
                 $"paymob-e2e-{Guid.NewGuid():N}",
                 [new CheckoutLineRequest(aura.Id, 1)],
                 PaymentProvider: "Paymob",
-                ReturnUrl: "https://localhost:50155/checkout/paymob-callback"),
+                ReturnUrl: "https://localhost:4200/checkout/paymob-callback"),
             JsonOptions);
 
         Assert.Equal(HttpStatusCode.Created, checkoutResp.StatusCode);
@@ -424,7 +424,7 @@ public sealed class PaymobAndConfigTests(SouqCoreApiFactory baseFactory)
                 $"paymob-coupon-{Guid.NewGuid():N}",
                 [new CheckoutLineRequest(aura.Id, 1)],
                 PaymentProvider: "Paymob",
-                ReturnUrl: "https://localhost:50155/checkout/paymob-callback",
+                ReturnUrl: "https://localhost:4200/checkout/paymob-callback",
                 CouponCode: "WELCOME10"),
             JsonOptions);
 

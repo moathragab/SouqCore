@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SouqCore.Application.Abstractions;
 using SouqCore.Application.Features.Account;
 using SouqCore.Application.Features.Catalog;
@@ -62,6 +63,7 @@ public sealed class CatalogController(IDispatcher dispatcher) : ControllerBase
 
     [HttpGet("coupons/validate")]
     [AllowAnonymous]
+    [EnableRateLimiting("checkout")]
     [ProducesResponseType<CouponPreviewDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<CouponPreviewDto>> ValidateCoupon(
         [FromQuery] string code,

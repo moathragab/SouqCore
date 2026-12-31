@@ -25,6 +25,8 @@ public sealed record VerifiedStripeWebhook(string EventId, string EventType, str
 
 public interface IStripeGateway
 {
+    bool IsLiveMode => false;
+
     Task<PaymentIntentCreationResult> CreatePaymentIntentAsync(
         Guid masterOrderId,
         string orderNumber,

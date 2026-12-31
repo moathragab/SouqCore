@@ -93,6 +93,7 @@ public sealed class ReviewVendorStatusValidator : AbstractValidator<ReviewVendor
         RuleFor(x => x.CommissionRate)
             .InclusiveBetween(0m, 0.50m)
             .When(x => x.CommissionRate.HasValue);
+        RuleFor(x => x.Note).MaximumLength(400).When(x => !string.IsNullOrWhiteSpace(x.Note));
     }
 }
 
@@ -407,7 +408,9 @@ public sealed class CreateCouponValidator : AbstractValidator<CreateCouponComman
     {
         RuleFor(x => x.Code).NotEmpty().MinimumLength(3).MaximumLength(32);
         RuleFor(x => x.DiscountValue).GreaterThan(0m);
+        RuleFor(x => x.MinimumOrderAmount).GreaterThanOrEqualTo(0m);
         RuleFor(x => x.MaxUses).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.ValidDays).InclusiveBetween(1, 3650);
     }
 }
 

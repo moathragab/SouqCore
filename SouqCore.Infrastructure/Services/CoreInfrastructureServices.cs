@@ -112,7 +112,10 @@ internal sealed class RedisDistributedLockService(IConnectionMultiplexer? redis 
 /// <summary>
 /// Stripe Test-Mode gateway with live Stripe.net SDK support and deterministic local simulation fallback.
 /// </summary>
-internal sealed class StripeGateway(IConfiguration configuration) : IStripeGateway
+internal sealed class StripeGateway(
+    IConfiguration configuration,
+    IDemoAuthOptions? demoOptions = null,
+    IClock? clock = null) : IStripeGateway
 {
     private string SecretKey => configuration["Stripe:SecretKey"] ?? string.Empty;
     private string WebhookSecret => configuration["Stripe:WebhookSecret"] ?? "whsec_souqcore_local_dev";
@@ -121,6 +124,8 @@ internal sealed class StripeGateway(IConfiguration configuration) : IStripeGatew
         !string.IsNullOrWhiteSpace(SecretKey) &&
         !SecretKey.Contains("replace_me", StringComparison.OrdinalIgnoreCase) &&
         (SecretKey.StartsWith("sk_test_", StringComparison.Ordinal) || SecretKey.StartsWith("sk_live_", StringComparison.Ordinal));
+
+    public bool IsLiveMode => UseLiveStripe;
 
     public async Task<PaymentIntentCreationResult> CreatePaymentIntentAsync(
         Guid masterOrderId,
@@ -188,7 +193,14 @@ internal sealed class StripeGateway(IConfiguration configuration) : IStripeGatew
             }
         }
 
-        // Local simulation mode: verify HMAC-SHA256 signature (t=...,v1=...) or explicit local signature
+        // Local simulation mode: reject if demo simulation is disabled in Production
+        if (demoOptions is not null && !demoOptions.Enabled &&
+            string.Equals(configuration["ASPNETCORE_ENVIRONMENT"], "Production", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAppException("STRIPE_NOT_CONFIGURED", "Live Stripe webhook secret is not configured for production.");
+        }
+
+        // Local simulation mode: verify HMAC-SHA256 signature (t=...,v1=...) with replay window
         VerifyLocalSignature(payloadJson, signatureHeader);
 
         using var doc = JsonDocument.Parse(payloadJson);
@@ -266,7 +278,7 @@ internal sealed class StripeGateway(IConfiguration configuration) : IStripeGatew
             if (kv[0] == "v1") v1 = kv[1];
         }
 
-        if (string.IsNullOrWhiteSpace(timestamp) || string.IsNullOrWhiteSpace(v1))
+        if (string.IsNullOrWhiteSpace(timestamp) || string.IsNullOrWhiteSpace(v1) || !long.TryParse(timestamp, out var tsSeconds))
         {
             throw new UnauthorizedAppException("STRIPE_SIGNATURE_INVALID", "Malformed Stripe-Signature header.");
         }
@@ -280,6 +292,12 @@ internal sealed class StripeGateway(IConfiguration configuration) : IStripeGatew
                 Encoding.UTF8.GetBytes(v1.ToLowerInvariant())))
         {
             throw new UnauthorizedAppException("STRIPE_SIGNATURE_INVALID", "Stripe webhook signature verification failed.");
+        }
+
+        var nowSeconds = (clock?.UtcNow ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        if (Math.Abs(nowSeconds - tsSeconds) > 300)
+        {
+            throw new UnauthorizedAppException("STRIPE_SIGNATURE_INVALID", "Stripe webhook timestamp is outside the allowed 5-minute replay window.");
         }
     }
 }

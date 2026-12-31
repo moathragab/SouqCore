@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { AccountService } from '../../core/services/account.service';
 import { CartService } from '../../core/services/cart.service';
 import { OrdersService } from '../../core/services/orders.service';
 
@@ -16,8 +17,9 @@ export class PaymobCallbackPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly orders = inject(OrdersService);
   private readonly cart = inject(CartService);
+  private readonly account = inject(AccountService);
 
-  readonly status = signal<'checking' | 'success' | 'failed'>('checking');
+  readonly status = signal<'checking' | 'success' | 'pending' | 'refunded_late' | 'failed'>('checking');
   readonly errorMsg = signal<string | null>(null);
 
   ngOnInit(): void {
@@ -36,10 +38,18 @@ export class PaymobCallbackPage implements OnInit {
       return;
     }
 
+    const querySuccess = (payload['success'] ?? '').toLowerCase();
+    const queryPending = (payload['pending'] ?? '').toLowerCase() === 'true';
+
     this.orders.confirmPaymobCallback(payload).subscribe({
       next: (res) => {
         this.cart.refresh();
-        if (res.eventType.includes('succeeded') || res.alreadyProcessed) {
+        this.account.refreshNotifications();
+        if (res.latePaymentRefundTriggered) {
+          this.status.set('refunded_late');
+        } else if (res.eventType.includes('pending') || queryPending) {
+          this.status.set('pending');
+        } else if (res.eventType.includes('succeeded') && querySuccess !== 'false') {
           this.status.set('success');
         } else {
           this.status.set('failed');

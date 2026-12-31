@@ -1,12 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { App } from './app';
 import { APP_ROUTES } from './app.routes';
 import { I18nService } from './core/i18n/i18n.service';
 import { AuthService } from './core/services/auth.service';
+import { ConfigService } from './core/services/config.service';
 import { PagedResult, ProductSummary, VendorSummary } from './core/models/api.models';
+import { CartCheckoutPage } from './features/cart/cart-checkout.page';
+import { PaymobCallbackPage } from './features/checkout/paymob-callback.page';
+import { MyOrdersPage } from './features/orders/my-orders.page';
 import { StorefrontPage } from './features/storefront/storefront.page';
 
 describe('SouqCore Web Application', () => {
@@ -190,5 +194,120 @@ describe('SouqCore Web Application', () => {
     });
     auth.patchUserName('Omar Khaled');
     expect(auth.user()?.fullName).toBe('Omar Khaled');
+  });
+
+  it('keeps Western digits in Arabic, falls back empty pick(), and surfaces VALIDATION_FAILED field details', () => {
+    const i18n = TestBed.inject(I18nService);
+    i18n.setLanguage('ar');
+    expect(i18n.formatUsd(240)).toBe('$240.00');
+    expect(i18n.formatEgp(10, 50)).toBe('500.00 ج.م');
+    expect(i18n.pick('Fallback EN', '')).toBe('Fallback EN');
+
+    const validationMsg = i18n.resolveError({
+      error: {
+        code: 'VALIDATION_FAILED',
+        errors: { PostalCode: ['Postal code must be at most 20 characters.'] }
+      }
+    });
+    expect(validationMsg).toContain('Postal code must be at most 20 characters.');
+
+    const rateMsg = i18n.resolveError({ error: { code: 'INVALID_RETURN_URL' } });
+    expect(rateMsg).toContain('رابط العودة');
+    i18n.setLanguage('en');
+  });
+
+  it('prevents false-positive confirmation on alreadyProcessed failed Paymob callback and handles late auto-refund', () => {
+    TestBed.overrideProvider(ActivatedRoute, {
+      useValue: {
+        snapshot: {
+          queryParamMap: convertToParamMap({ hmac: 'valid_hmac', success: 'false', id: '551' })
+        }
+      }
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+
+    const fixture = TestBed.createComponent(PaymobCallbackPage);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/v1/orders/paymob/confirm').flush({
+      eventId: 'txn_551',
+      eventType: 'paymob.transaction.failed',
+      alreadyProcessed: true,
+      latePaymentRefundTriggered: false
+    });
+    httpMock.match('/api/v1/cart').forEach((r) => r.flush({ cartId: 'c1', items: [], totalItemCount: 0, totalAmount: 0, currency: 'USD' }));
+    httpMock.match('/api/v1/notifications').forEach((r) => r.flush({ unreadCount: 0, items: [] }));
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.status()).toBe('failed');
+  });
+
+  it('hides simulated Pay button on paymob:* reserved orders in MyOrdersPage', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(MyOrdersPage);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/v1/orders/my').flush([
+      {
+        id: 'o1',
+        orderNumber: 'SC-20261231-PM1',
+        customerId: 'u1',
+        status: 'Reserved',
+        totalAmount: 240,
+        currency: 'USD',
+        shippingCity: 'Cairo',
+        shippingAddress: '10 Nile St',
+        stripePaymentIntentId: 'paymob:99001',
+        reservationExpiresAtUtc: '2026-12-31T10:00:00Z',
+        createdAtUtc: '2026-12-31T09:45:00Z',
+        paidAtUtc: null,
+        vendorOrders: []
+      }
+    ]);
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Paymob (EGP)');
+    expect(text).not.toContain('Complete Payment');
+  });
+
+  it('clears applied promo code when promoCodesEnabled flips false and blocks empty payment providers', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const config = TestBed.inject(ConfigService);
+    const fixture = TestBed.createComponent(CartCheckoutPage);
+    fixture.detectChanges();
+    httpMock.match('/api/v1/account/settings').forEach((r) =>
+      r.flush({
+        fullName: 'Omar',
+        email: 'customer@souqcore.dev',
+        phoneNumber: '',
+        preferredLanguage: 'en',
+        notifyOrderUpdates: true,
+        notifyPromotions: false,
+        hasPassword: true,
+        hasGoogleLinked: false,
+        addresses: []
+      })
+    );
+
+    fixture.componentInstance.appliedCoupon.set({
+      code: 'WELCOME10',
+      discountType: 'Percentage',
+      discountValue: 10,
+      minimumOrderAmount: 50,
+      discountAmountUsd: 24,
+      finalTotalUsd: 216
+    });
+
+    config.config.update((c) => ({
+      ...c,
+      promoCodesEnabled: false,
+      paymobEnabled: false,
+      enabledPaymentProviders: []
+    }));
+    TestBed.flushEffects();
+
+    expect(fixture.componentInstance.appliedCoupon()).toBeNull();
+    expect(fixture.componentInstance.supportedProviders()).toEqual([]);
   });
 });

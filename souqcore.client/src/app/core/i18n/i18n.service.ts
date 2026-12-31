@@ -42,7 +42,9 @@ export class I18nService {
   }
 
   pick(en: string, ar: string): string {
-    return this.lang() === 'ar' && ar?.trim() ? ar : en;
+    const primary = this.lang() === 'ar' ? ar : en;
+    const fallback = this.lang() === 'ar' ? en : ar;
+    return primary?.trim() ? primary : (fallback ?? '');
   }
 
   categoryLabel(category: string): string {
@@ -73,7 +75,7 @@ export class I18nService {
   format(template: string, params: Record<string, string | number>): string {
     let out = template;
     for (const [k, v] of Object.entries(params)) {
-      out = out.replace(`{${k}}`, String(v));
+      out = out.replaceAll(`{${k}}`, String(v));
     }
     return out;
   }
@@ -110,13 +112,19 @@ export class I18nService {
   resolveError(err: unknown): string {
     const httpErr = err as { error?: ProblemDetailsError; message?: string };
     const payload = httpErr?.error;
+    if (payload?.errors) {
+      const first = Object.values(payload.errors).flat().find((msg) => Boolean(msg?.trim()));
+      if (first) {
+        if (payload.code === 'VALIDATION_FAILED' && this.lang() === 'ar') {
+          const mapped = ERROR_CODE_LABELS['VALIDATION_FAILED'];
+          return `${mapped.ar} (${first})`;
+        }
+        return first;
+      }
+    }
     if (payload?.code && ERROR_CODE_LABELS[payload.code]) {
       const mapped = ERROR_CODE_LABELS[payload.code];
       return this.pick(mapped.en, mapped.ar);
-    }
-    if (payload?.errors) {
-      const first = Object.values(payload.errors).flat()[0];
-      if (first) return first;
     }
     if (payload?.detail) return payload.detail;
     if (httpErr?.message && !httpErr.message.startsWith('Http failure')) return httpErr.message;

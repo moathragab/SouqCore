@@ -9,9 +9,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.OpenApi;
+using Scalar.AspNetCore;
 using Serilog;
 using SouqCore.Application;
 using SouqCore.Application.Abstractions;
+using SouqCore.Domain.Enums;
 using SouqCore.Infrastructure;
 using SouqCore.Infrastructure.BackgroundJobs;
 using SouqCore.Infrastructure.Persistence;
@@ -24,11 +27,24 @@ using SouqCore.Server.Telemetry;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((context, services, configuration) =>
+{
     configuration
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext()
-        .WriteTo.Console());
+        .Enrich.WithProperty("Application", "SouqCore.Server")
+        .Enrich.WithProperty("Environment", context.HostingEnvironment.EnvironmentName)
+        .WriteTo.Console();
+
+    var seqUrl = context.Configuration["Serilog:SeqServerUrl"];
+    if (context.HostingEnvironment.IsDevelopment() && !string.IsNullOrWhiteSpace(seqUrl))
+    {
+        configuration.WriteTo.Seq(
+            seqUrl.Trim(),
+            apiKey: context.Configuration["Serilog:SeqApiKey"],
+            queueSizeLimit: 2000);
+    }
+});
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<RuntimeTrafficTracker>();
@@ -68,13 +84,35 @@ builder.Services
     });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? ["https://localhost:50155", "http://localhost:4200", "https://localhost:4200"];
+    ?? ["https://localhost:4200", "http://localhost:4200"];
 
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("SouqCoreFrontend", policy =>
         policy
-            .WithOrigins(allowedOrigins)
+            .SetIsOriginAllowed(origin =>
+            {
+                if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                    return true;
+                if (builder.Environment.IsDevelopment() && Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                {
+                    if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                        || uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                        || uri.Host.Equals("10.0.2.2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                    if (System.Net.IPAddress.TryParse(uri.Host, out var ip) &&
+                        ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    {
+                        var bytes = ip.GetAddressBytes();
+                        return bytes[0] == 10
+                            || (bytes[0] == 192 && bytes[1] == 168)
+                            || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31);
+                    }
+                }
+                return false;
+            })
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials());
@@ -94,6 +132,7 @@ builder.Services.AddRateLimiter(options =>
             Instance = context.HttpContext.Request.Path
         };
         problem.Extensions["code"] = "RATE_LIMIT_EXCEEDED";
+        problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
         await context.HttpContext.Response.WriteAsJsonAsync(problem, token);
     };
 
@@ -133,11 +172,35 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
+    options.ForwardLimit = 1;
+    if (builder.Configuration.GetValue<bool>("ReverseProxy:TrustForwardedHeaders"))
+    {
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    }
 });
 
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, _, _) =>
+    {
+        document.Info.Title = "SouqCore Multi-Vendor Marketplace API";
+        document.Info.Version = "v1";
+        document.Info.Description =
+            "Enterprise multi-vendor marketplace REST API featuring Clean Architecture, CQRS, atomic sub-order splitting, dual-layer stock concurrency, append-only ledger, Paymob/Stripe settlement, and System Control Plane.";
+
+        document.Components ??= new OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            Description = "Paste a JWT access token from /api/v1/auth/login or /api/v1/auth/demo-login."
+        };
+        return Task.CompletedTask;
+    });
+});
 
 var app = builder.Build();
 
@@ -212,9 +275,21 @@ app.Use(async (context, next) =>
     context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     context.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
     context.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups";
     context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+
+    var reqPath = context.Request.Path.Value ?? string.Empty;
+    if (reqPath.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) ||
+        (reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+         context.Request.Headers.ContainsKey("Authorization")))
+    {
+        context.Response.Headers["Cache-Control"] = "no-store";
+    }
+
     await next();
 });
+
+app.UseCors("SouqCoreFrontend");
 
 var uploadsRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads");
 Directory.CreateDirectory(uploadsRoot);
@@ -224,28 +299,134 @@ app.UseStaticFiles(new StaticFileOptions
     RequestPath = "/uploads"
 });
 
+var clientImagesRoot = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "souqcore.client", "public", "images"));
+if (Directory.Exists(clientImagesRoot))
+{
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(clientImagesRoot),
+        RequestPath = "/images"
+    });
+}
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapStaticAssets();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    if (!app.Environment.IsEnvironment("Testing") && OperatingSystem.IsWindows())
+    {
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var sdkAdb = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Android", "Sdk", "platform-tools", "adb.exe");
+                    var adbExe = File.Exists(sdkAdb) ? sdkAdb : "adb";
+                    foreach (var port in new[] { 5261, 5265 })
+                    {
+                        using var proc = Process.Start(new ProcessStartInfo
+                        {
+                            FileName = adbExe,
+                            Arguments = $"reverse tcp:{port} tcp:{port}",
+                            CreateNoWindow = true,
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true
+                        });
+                        if (proc is not null)
+                        {
+                            await proc.WaitForExitAsync();
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore when no Android USB device or adb is present
+                }
+            });
+        });
+    }
 }
 else if (!app.Environment.IsEnvironment("Testing"))
 {
     app.UseHsts();
 }
 
-if (!app.Environment.IsEnvironment("Testing"))
+if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
 {
     app.UseHttpsRedirection();
 }
 
-app.UseCors("SouqCoreFrontend");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+
+if (app.Environment.IsDevelopment())
+{
+    // Defense in depth: restrict /openapi and /scalar dev portals to loopback or Admin even when bound on 0.0.0.0
+    app.Use(async (context, next) =>
+    {
+        var reqPath = context.Request.Path.Value ?? string.Empty;
+        if (reqPath.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase) ||
+            reqPath.StartsWith("/scalar", StringComparison.OrdinalIgnoreCase))
+        {
+            var isLoopback = DevLocalhostHangfireAuthorizationFilter.IsLoopbackAddress(context.Connection.RemoteIpAddress);
+            var isAdmin = context.User.Identity?.IsAuthenticated == true &&
+                          context.User.IsInRole(nameof(UserRole.Admin));
+            if (!isLoopback && !isAdmin)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+        }
+
+        await next();
+    });
+
+    app.MapOpenApi();
+    app.MapScalarApiReference(options =>
+    {
+        options
+            .WithTitle("SouqCore API v1 — Developer Reference")
+            .WithTheme(ScalarTheme.Kepler)
+            .AddPreferredSecuritySchemes("Bearer");
+    });
+
+    if (!string.Equals(app.Configuration["Hangfire:Enabled"], "false", StringComparison.OrdinalIgnoreCase))
+    {
+        app.MapHangfireDashboard("/hangfire", new Hangfire.DashboardOptions
+        {
+            Authorization = [new DevLocalhostHangfireAuthorizationFilter()],
+            DashboardTitle = "SouqCore Background Jobs",
+            AppPath = "https://localhost:4200"
+        }).AllowAnonymous();
+    }
+}
+
+app.MapGet("/health/live", () =>
+    Results.Ok(new { status = "Live", timestampUtc = DateTimeOffset.UtcNow }))
+    .AllowAnonymous();
+
+app.MapGet("/health/ready", async (IInfrastructureHealthReader healthReader, CancellationToken ct) =>
+{
+    var report = await healthReader.CheckHealthAsync(ct);
+    var redisHealthy = report.Redis is "Healthy" or "Disabled";
+    var ready = report.Database == "Healthy" && redisHealthy;
+    return Results.Json(
+        new
+        {
+            status = ready ? "Ready" : "Degraded",
+            database = report.Database,
+            redis = report.Redis,
+            timestampUtc = DateTimeOffset.UtcNow
+        },
+        statusCode: ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 
 app.MapGet("/api/health", async (IInfrastructureHealthReader healthReader, CancellationToken ct) =>
 {

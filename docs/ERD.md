@@ -1,10 +1,10 @@
-# SouqCore — Entity Relationship Diagram (ERD) & Data Rules
+# SouqCore — Entity Relationship Diagram (ERD) & Data Invariants
 
-مخطط قاعدة البيانات الكامل لنظام **SouqCore** على **PostgreSQL 17**.
+مخطط قاعدة البيانات الكامل لنظام **SouqCore** على **PostgreSQL 17** (شاملاً جميع الجداول الـ **21**).
 
 ---
 
-## 1. المخطط المرئي (`ERD`)
+## 1. المخطط المرئي الكامل (`ERD`)
 
 ```mermaid
 erDiagram
@@ -12,6 +12,10 @@ erDiagram
     USERS ||--o{ REFRESH_TOKENS : "rotates sessions"
     USERS ||--o{ MASTER_ORDERS : "places"
     USERS ||--o| CARTS : "has"
+    USERS ||--o{ CUSTOMER_ADDRESSES : "saves"
+    USERS ||--o{ WISHLIST_ITEMS : "bookmarks"
+    USERS ||--o{ PRODUCT_REVIEWS : "authors"
+    USERS ||--o{ USER_NOTIFICATIONS : "receives"
 
     VENDOR_STORES ||--o{ PRODUCTS : "lists"
     VENDOR_STORES ||--o{ VENDOR_ORDERS : "fulfills"
@@ -21,6 +25,8 @@ erDiagram
     PRODUCTS ||--o{ CART_ITEMS : "in"
     PRODUCTS ||--o{ ORDER_ITEMS : "purchased in"
     PRODUCTS ||--o{ INVENTORY_RESERVATIONS : "reserved by"
+    PRODUCTS ||--o{ WISHLIST_ITEMS : "saved in"
+    PRODUCTS ||--o{ PRODUCT_REVIEWS : "reviewed in"
 
     CARTS ||--o{ CART_ITEMS : "contains"
 
@@ -29,7 +35,7 @@ erDiagram
     MASTER_ORDERS ||--o{ LEDGER_ENTRIES : "records money"
 
     VENDOR_ORDERS ||--|{ ORDER_ITEMS : "contains"
-    VENDOR_ORDERS ||--o{ LEDGER_ENTRIES : "allocates 90/10"
+    VENDOR_ORDERS ||--o{ LEDGER_ENTRIES : "allocates revenue"
 
     USERS {
         uuid id PK
@@ -37,20 +43,39 @@ erDiagram
         string full_name
         string password_hash
         string role "Customer | Vendor | Admin"
-        string google_subject
+        string google_subject UK
+        string phone_number
+        string preferred_language "en | ar"
+        boolean notify_order_updates
+        boolean notify_promotions
         boolean is_active
         timestamptz created_at_utc
     }
 
+    REFRESH_TOKENS {
+        uuid id PK
+        uuid user_id FK
+        string token_hash UK
+        string replaced_by_token_hash
+        timestamptz expires_at_utc
+        timestamptz revoked_at_utc
+    }
+
     VENDOR_STORES {
         uuid id PK
-        uuid owner_user_id FK
+        uuid owner_user_id FK,UK
         string slug UK
         string name_en
         string name_ar
         string status "Pending | Approved | Suspended"
-        decimal commission_rate "default 0.10"
-        timestamptz created_at_utc
+        decimal commission_rate "numeric(5,4)"
+        boolean is_accepting_orders
+        int shipping_sla_days
+        int return_window_days
+        string origin_city
+        string support_email
+        string support_phone
+        string logo_url
     }
 
     PRODUCTS {
@@ -60,21 +85,18 @@ erDiagram
         string name_en
         string name_ar
         string category
-        string description_en
-        string description_ar
         decimal price_amount "numeric(18,2)"
-        string currency "USD"
+        string price_currency "USD"
         string image_url
         boolean is_active
-        timestamptz created_at_utc
     }
 
     INVENTORY_ITEMS {
         uuid product_id PK,FK
-        int available_qty
-        int reserved_qty
+        int available_quantity "CHECK >= 0"
+        int reserved_quantity "CHECK >= 0"
         int low_stock_threshold
-        uint xmin "PostgreSQL optimistic concurrency"
+        uint xmin "Optimistic Concurrency"
         timestamptz updated_at_utc
     }
 
@@ -85,7 +107,19 @@ erDiagram
         int quantity
         string status "Active | Committed | Released | Expired"
         timestamptz expires_at_utc "now + 15 min"
-        timestamptz created_at_utc
+    }
+
+    CARTS {
+        uuid id PK
+        uuid customer_id FK,UK
+        timestamptz updated_at_utc
+    }
+
+    CART_ITEMS {
+        uuid id PK
+        uuid cart_id FK
+        uuid product_id FK
+        int quantity
     }
 
     MASTER_ORDERS {
@@ -94,12 +128,14 @@ erDiagram
         uuid customer_id FK
         string status "Pending|Reserved|Paid|Completed|Cancelled|Refunded"
         decimal total_amount "numeric(18,2)"
+        decimal discount_amount "numeric(18,2)"
+        string coupon_code
         string currency
         string shipping_city
         string shipping_address
-        string stripe_payment_intent_id
+        string stripe_payment_intent_id "pi_* | paymob:*"
         string idempotency_key UK
-        timestamptz created_at_utc
+        timestamptz reservation_expires_at_utc
     }
 
     VENDOR_ORDERS {
@@ -109,8 +145,9 @@ erDiagram
         uuid vendor_store_id FK
         string status "Reserved|Paid|Processing|Shipped|Delivered|Cancelled|Refunded"
         decimal subtotal_amount "numeric(18,2)"
-        decimal platform_fee_amount "10%"
-        decimal vendor_net_amount "90%"
+        decimal platform_fee_amount "numeric(18,2)"
+        decimal vendor_net_amount "numeric(18,2)"
+        string tracking_code
         timestamptz updated_at_utc
     }
 
@@ -118,7 +155,9 @@ erDiagram
         uuid id PK
         uuid vendor_order_id FK
         uuid product_id FK
-        string product_name_snapshot
+        string sku_snapshot
+        string product_name_en_snapshot
+        string product_name_ar_snapshot
         int quantity
         decimal unit_price "numeric(18,2)"
     }
@@ -128,57 +167,125 @@ erDiagram
         uuid master_order_id FK
         uuid vendor_order_id FK
         uuid vendor_store_id FK
-        string entry_type "SALE_CREDIT | PLATFORM_FEE | REFUND_REVERSAL | PLATFORM_FEE_REVERSAL"
-        decimal amount "signed numeric(18,2)"
+        string entry_type "SaleCredit | PlatformFee | RefundReversal | PlatformFeeReversal"
+        decimal signed_amount "numeric(18,2)"
         string currency
         string reference_id
-        timestamptz created_at_utc "immutable append-only"
+        timestamptz created_at_utc
+    }
+
+    CUSTOMER_ADDRESSES {
+        uuid id PK
+        uuid user_id FK
+        string label
+        string recipient_name
+        string phone
+        string city
+        string street_address
+        string postal_code
+        boolean is_default
+    }
+
+    WISHLIST_ITEMS {
+        uuid id PK
+        uuid user_id FK
+        uuid product_id FK
+        timestamptz created_at_utc
+    }
+
+    PRODUCT_REVIEWS {
+        uuid id PK
+        uuid product_id FK
+        uuid customer_id FK
+        string author_name
+        int rating "1..5"
+        string title
+        string comment
+        boolean is_verified_purchase
+    }
+
+    USER_NOTIFICATIONS {
+        uuid id PK
+        uuid user_id FK
+        string title_en
+        string title_ar
+        string message_en
+        string message_ar
+        string category
+        boolean is_read
+    }
+
+    COUPONS {
+        uuid id PK
+        string code UK
+        string discount_type "Percentage | FixedUsd"
+        decimal discount_value "numeric(18,2)"
+        decimal minimum_order_amount "numeric(18,2)"
+        int max_uses
+        int times_used
+        boolean is_active
+        timestamptz expires_at_utc
+    }
+
+    PLATFORM_SETTINGS {
+        uuid id PK
+        decimal default_commission_rate "numeric(5,4)"
+        decimal usd_to_egp_rate "numeric(10,4)"
+        string support_email
+        string announcement_en
+        string announcement_ar
+        boolean announcement_enabled
+        boolean maintenance_mode_enabled
+        boolean registration_open
+        boolean reviews_enabled
+        boolean promo_codes_enabled
+        boolean paymob_checkout_enabled
+        boolean card_sandbox_enabled
     }
 
     WEBHOOK_EVENTS {
         uuid id PK
-        string provider "Stripe"
-        string event_id UK "prevents duplicate processing"
+        string provider "Paymob | Stripe"
+        string event_id
         string event_type
-        jsonb payload
-        timestamptz processed_at_utc
+        jsonb payload_json
     }
 
     IDEMPOTENCY_RECORDS {
         uuid id PK
         string key UK
         string request_hash
-        int response_status
-        jsonb response_body
-        timestamptz expires_at_utc
+        int response_status_code
+        jsonb response_body_json
     }
 
     OUTBOX_MESSAGES {
         uuid id PK
         string event_type
-        jsonb payload
-        timestamptz occurred_at_utc
-        timestamptz processed_at_utc
+        jsonb payload_json
         int retry_count
+        string last_error
+        timestamptz processed_at_utc
     }
 ```
 
 ---
 
-## 2. شرح مبسّط لكل مجموعة جداول (لماذا أنشأناها؟)
+## 2. تصنيف الجداول الـ 21 في النظام
 
-| المجموعة | الجداول | الوظيفة ببساطة |
+| المجموعة | الجداول | الوظيفة الهندسية |
 | :--- | :--- | :--- |
-| **الهوية والمتاجر** | `USERS`, `VENDOR_STORES` | المستخدمون (مشتري/تاجر/مدير) وبيانات المتاجر المعتمدة مع نسبة عمولة المنصة (`10%`). |
-| **الكتالوج والمخزون** | `PRODUCTS`, `INVENTORY_ITEMS`, `INVENTORY_RESERVATIONS` | المنتجات، الكمية المتاحة مقابل المحجوزة، وحجز الـ `15 دقيقة` الذي يمنع السباق على آخر قطعة عبر `xmin`. |
-| **السلة والطلبات المقسّمة** | `CARTS`, `CART_ITEMS`, `MASTER_ORDERS`, `VENDOR_ORDERS`, `ORDER_ITEMS` | سلة واحدة تُقسّم عند الدفع إلى `MasterOrder` واحد + `VendorOrder` مستقل لكل تاجر ليشحن ويتابع كل تاجر طلبه وحده. |
-| **المال ومنع التكرار** | `LEDGER_ENTRIES`, `WEBHOOK_EVENTS`, `IDEMPOTENCY_RECORDS` | دفتر أستاذ مالي لا يُحذف ولا يُعدّل (الاسترجاع يضيف قيداً عكسياً فقط)، ومنع خصم أو معالجة نفس الطلب أو إشعار `Stripe` مرتين. |
-| **الموثوقية اللحظية** | `OUTBOX_MESSAGES` | ضمان إرسال الإشعارات وتحديثات `SignalR` وعدم ضياع أي حدث حتى لو انقطع الاتصال لحظياً. |
+| **الهوية والجلسات** | `users`, `refresh_tokens`, `customer_addresses` | إدارة المشترين والتجار والمديرين، تدوير رموز الجلسات المشفرة بـ `SHA-256`، وعناوين الشحن المحفوظة. |
+| **المتاجر والكتالوج والمخزون** | `vendor_stores`, `products`, `inventory_items`, `inventory_reservations` | إعدادات وسياسات كل استوديو مستقل، المنتجات ثنائية اللغة، والمخزون المحمي بقيود `>= 0` و`xmin` وحجوزات الـ 15 دقيقة. |
+| **التجربة التسويقية** | `carts`, `cart_items`, `wishlist_items`, `product_reviews`, `coupons`, `user_notifications` | السلة الموحدة، قائمة المفضلة، المراجعات الموثقة (`Verified Buyer`)، كوبونات الخصم، والإشعارات المستمرة ثنائية اللغة. |
+| **الطلبات المقسّمة والدفتر المالي** | `master_orders`, `vendor_orders`, `order_items`, `ledger_entries` | تقسيم الطلب الرئيسي لطلبات فرعية مستقلة لكل تاجر، ودفتر أستاذ مالي غير قابل للتعديل أو الحذف (`Append-Only`). |
+| **الموثوقية وغرفة التحكم** | `webhook_events`, `idempotency_records`, `outbox_messages`, `platform_settings` | منع تكرار الدفع وإشعارات البوابات، ضمان توصيل الأحداث، والتحكم اللحظي بسعر الصرف ومفاتيح التشغيل والصيانة. |
 
 ---
 
-## 3. القواعد الهندسية الصارمة (`Invariants`)
-1. **عدم سالبية المخزون:** `available_qty >= 0` و`reserved_qty >= 0` محميّة بـ Check Constraints في PostgreSQL + `xmin` Optimistic Concurrency.
-2. **التدقيق المالي (`Append-Only Ledger`):** لا يوجد `UPDATE` أو `DELETE` على `LEDGER_ENTRIES` أبداً؛ كل استرجاع يُنشئ سطراً جديداً بقيمة سالبة `REFUND_REVERSAL`.
-3. **تطابق النسب:** لكل طلب فرعي مدفوع: `platform_fee_amount + vendor_net_amount == subtotal_amount`.
-4. **منع تكرار الدفع:** `WEBHOOK_EVENTS(provider, event_id)` و`MASTER_ORDERS(idempotency_key)` عليهما Unique Index.
+## 3. الثوابت الهندسية الصارمة (`Database & Domain Invariants`)
+
+1. **استحالة المخزون السالب:** `AvailableQuantity >= 0` و`ReservedQuantity >= 0` مفروضان عبر `PostgreSQL Check Constraints` مع `xmin` Optimistic Concurrency وأقفال `Redis`.
+2. **دفتر أستاذ مالي غير قابل للتلاعب (`Append-Only Ledger`):** لا توجد عمليات `UPDATE` أو `DELETE` على `ledger_entries`؛ كل استرداد مالي يُسجّل بقيدين عكسيين سالبين (`RefundReversal` و`PlatformFeeReversal`).
+3. **دقة التوازن المحاسبي والاسترداد التناسبي:** لكل طلب فرعي `PlatformFeeAmount + VendorNetAmount == SubtotalAmount`، وعند وجود خصم كوبون على `MasterOrder` يتم حساب مبلغ استرداد المشتري تناسبياً بدقة السنت بحيث لا يتجاوز مجموع الاستردادات الجزئية أبداً إجمالي `MasterOrder.TotalAmount` المدفوع فعلياً.
+4. **منع تكرار المعالجة (`Idempotency & Deduplication`):** فهارس فريدة على `webhook_events(Provider, EventId)` و`master_orders(IdempotencyKey)` و`idempotency_records(Key)`.

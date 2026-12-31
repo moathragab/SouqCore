@@ -5,13 +5,13 @@
       <p class="sc-muted-text">{{ i18n.t().authSubtitle }}</p>
 
       <div class="sc-tabs" role="tablist">
-        <button type="button" [class.active]="tab() === 'login'" (click)="switchTab('login')">
+        <button type="button" role="tab" [attr.aria-selected]="tab() === 'login'" [class.active]="tab() === 'login'" (click)="switchTab('login')">
           {{ i18n.t().tabLogin }}
         </button>
-        <button type="button" [class.active]="tab() === 'registerCustomer'" (click)="switchTab('registerCustomer')">
+        <button type="button" role="tab" [attr.aria-selected]="tab() === 'registerCustomer'" [class.active]="tab() === 'registerCustomer'" (click)="switchTab('registerCustomer')">
           {{ i18n.t().tabRegisterCustomer }}
         </button>
-        <button type="button" [class.active]="tab() === 'registerVendor'" (click)="switchTab('registerVendor')">
+        <button type="button" role="tab" [attr.aria-selected]="tab() === 'registerVendor'" [class.active]="tab() === 'registerVendor'" (click)="switchTab('registerVendor')">
           {{ i18n.t().tabRegisterVendor }}
         </button>
       </div>
@@ -112,7 +112,7 @@
         }
       }
 
-      @if (config.config().googleClientId) {
+      @if (config.config().googleClientId && (tab() === 'login' || config.config().registrationOpen !== false)) {
         <div class="sc-divider"><span>{{ i18n.t().orContinueWith }}</span></div>
         <div #googleBtnHost class="sc-google-btn-host"></div>
       }

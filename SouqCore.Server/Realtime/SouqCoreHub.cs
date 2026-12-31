@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using SouqCore.Application.Abstractions;
 using SouqCore.Domain.Enums;
 using SouqCore.Infrastructure.Security;
 
@@ -18,7 +19,7 @@ public sealed record HubConnectionSnapshot(
 /// Authenticated SignalR hub assigning connections exclusively to server-verified customer, vendor, or admin groups.
 /// </summary>
 [Authorize]
-public sealed class SouqCoreHub : Hub
+public sealed class SouqCoreHub(IUserRepository users) : Hub
 {
     private static readonly ConcurrentDictionary<string, HubConnectionSnapshot> ActiveConnections = new();
 
@@ -42,17 +43,24 @@ public sealed class SouqCoreHub : Hub
             var rawRole = user.FindFirstValue(ClaimTypes.Role) ?? "Unknown";
             var rawStoreId = user.FindFirstValue(JwtTokenService.VendorStoreClaimType);
 
+            if (Guid.TryParse(rawUserId, out var authenticatedUserId))
+            {
+                var dbUser = await users.GetByIdAsync(authenticatedUserId, Context.ConnectionAborted);
+                if (dbUser is null || !dbUser.IsActive)
+                {
+                    Context.Abort();
+                    return;
+                }
+
+                await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(authenticatedUserId));
+            }
+
             ActiveConnections[Context.ConnectionId] = new HubConnectionSnapshot(
                 Context.ConnectionId,
                 rawUserId,
                 email,
                 rawRole,
                 DateTimeOffset.UtcNow);
-
-            if (Guid.TryParse(rawUserId, out var authenticatedUserId))
-            {
-                await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(authenticatedUserId));
-            }
 
             if (Enum.TryParse<UserRole>(rawRole, ignoreCase: true, out var role))
             {

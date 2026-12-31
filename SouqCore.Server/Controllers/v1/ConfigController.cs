@@ -33,7 +33,8 @@ public sealed class ConfigController(
         bool MaintenanceModeEnabled = false,
         bool RegistrationOpen = true,
         bool ReviewsEnabled = true,
-        bool PromoCodesEnabled = true);
+        bool PromoCodesEnabled = true,
+        string? GoogleAndroidClientId = null);
 
     [HttpGet("public")]
     [ProducesResponseType<PublicClientConfigResponse>(StatusCodes.Status200OK)]
@@ -72,6 +73,7 @@ public sealed class ConfigController(
             settings?.MaintenanceModeEnabled ?? false,
             settings?.RegistrationOpen ?? true,
             settings?.ReviewsEnabled ?? true,
-            settings?.PromoCodesEnabled ?? true));
+            settings?.PromoCodesEnabled ?? true,
+            configuration["Google:AndroidClientId"]));
     }
 }

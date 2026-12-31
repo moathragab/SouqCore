@@ -2,6 +2,9 @@ import { Component, OnInit, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { MasterOrderDto, VendorOrderDto } from '../../core/models/api.models';
+import { AccountService } from '../../core/services/account.service';
+import { CartService } from '../../core/services/cart.service';
+import { ConfigService } from '../../core/services/config.service';
 import { OrdersService } from '../../core/services/orders.service';
 import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -15,7 +18,10 @@ import { ToastService } from '../../core/services/toast.service';
 })
 export class MyOrdersPage implements OnInit {
   readonly i18n = inject(I18nService);
+  readonly config = inject(ConfigService);
   private readonly orders = inject(OrdersService);
+  private readonly cart = inject(CartService);
+  private readonly account = inject(AccountService);
   private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
 
@@ -56,11 +62,26 @@ export class MyOrdersPage implements OnInit {
     });
   }
 
+  canSimulatePayment(order: MasterOrderDto): boolean {
+    return (
+      Boolean(order.stripePaymentIntentId?.startsWith('pi_sim_')) &&
+      this.config.config().demoAuthEnabled &&
+      this.config.config().enabledPaymentProviders.includes('Simulation')
+    );
+  }
+
   simulatePaid(masterOrderId: string): void {
     this.busyOrderId.set(masterOrderId);
     this.orders.simulatePayment(masterOrderId, true).subscribe({
       next: () => {
         this.busyOrderId.set(null);
+        this.cart.refresh();
+        this.account.refreshNotifications();
+        this.toast.show(
+          this.i18n.t().ordersTitle,
+          'success',
+          this.i18n.pick('Payment confirmed and order placed.', 'تم تأكيد الدفع واعتماد الطلب بنجاح.')
+        );
         this.loadOrders(false);
       },
       error: (err) => {
@@ -75,6 +96,8 @@ export class MyOrdersPage implements OnInit {
     this.orders.cancelOrder(masterOrderId).subscribe({
       next: () => {
         this.busyOrderId.set(null);
+        this.cart.refresh();
+        this.account.refreshNotifications();
         this.toast.show(this.i18n.t().ordersTitle, 'info', this.i18n.pick('Order cancelled', 'تم إلغاء الطلب'));
         this.loadOrders(false);
       },
@@ -90,6 +113,7 @@ export class MyOrdersPage implements OnInit {
     this.orders.refundVendorOrder(vendorOrderId).subscribe({
       next: () => {
         this.busyOrderId.set(null);
+        this.account.refreshNotifications();
         this.toast.show(this.i18n.t().ordersTitle, 'success', this.i18n.pick('Refund processed', 'تم تنفيذ الاسترداد المالي'));
         this.loadOrders(false);
       },

@@ -53,6 +53,9 @@ public sealed class CreateProductValidator : AbstractValidator<CreateProductComm
         RuleFor(x => x.NameEn).NotEmpty().MaximumLength(150);
         RuleFor(x => x.NameAr).NotEmpty().MaximumLength(150);
         RuleFor(x => x.Category).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.DescriptionEn).MaximumLength(1000);
+        RuleFor(x => x.DescriptionAr).MaximumLength(1000);
+        RuleFor(x => x.ImageUrl).MaximumLength(500);
         RuleFor(x => x.Price).GreaterThan(0m);
         RuleFor(x => x.InitialStock).GreaterThanOrEqualTo(0);
         RuleFor(x => x.LowStockThreshold).GreaterThanOrEqualTo(0);
@@ -65,10 +68,20 @@ internal sealed class CreateProductHandler(
     IProductRepository products,
     IInventoryRepository inventories,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<CreateProductCommand, ProductDetailDto>
+    IClock clock,
+    IPlatformSettingRepository? settings = null) : ICommandHandler<CreateProductCommand, ProductDetailDto>
 {
     public async Task<ProductDetailDto> HandleAsync(CreateProductCommand command, CancellationToken ct)
     {
+        if (settings is not null)
+        {
+            var cfg = await settings.GetAsync(ct);
+            if (cfg is { MaintenanceModeEnabled: true })
+            {
+                throw new ForbiddenAppException("MAINTENANCE_MODE", "Catalog modifications are paused during scheduled maintenance.");
+            }
+        }
+
         var vendorStoreId = currentUser.RequireVendorStoreId();
         var store = await stores.GetByIdAsync(vendorStoreId, ct)
             ?? throw new NotFoundAppException("VENDOR_NOT_FOUND", "Vendor store was not found.");
@@ -351,6 +364,15 @@ public sealed record AdvanceVendorOrderStatusCommand(
     VendorOrderStatus TargetStatus,
     string? TrackingCode = null) : ICommand<VendorOrderDto>;
 
+public sealed class AdvanceVendorOrderStatusValidator : AbstractValidator<AdvanceVendorOrderStatusCommand>
+{
+    public AdvanceVendorOrderStatusValidator()
+    {
+        RuleFor(x => x.VendorOrderId).NotEmpty();
+        RuleFor(x => x.TrackingCode).MaximumLength(80).When(x => !string.IsNullOrWhiteSpace(x.TrackingCode));
+    }
+}
+
 internal sealed class AdvanceVendorOrderStatusHandler(
     ICurrentUserService currentUser,
     IOrderRepository orders,
@@ -468,6 +490,9 @@ public sealed class UpdateProductDetailsValidator : AbstractValidator<UpdateProd
         RuleFor(x => x.NameEn).NotEmpty().MaximumLength(150);
         RuleFor(x => x.NameAr).NotEmpty().MaximumLength(150);
         RuleFor(x => x.Category).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.DescriptionEn).MaximumLength(1000);
+        RuleFor(x => x.DescriptionAr).MaximumLength(1000);
+        RuleFor(x => x.ImageUrl).MaximumLength(500);
         RuleFor(x => x.Price).GreaterThan(0m);
     }
 }
@@ -553,6 +578,12 @@ public sealed class UpdateVendorSettingsValidator : AbstractValidator<UpdateVend
     {
         RuleFor(x => x.NameEn).NotEmpty().MaximumLength(120);
         RuleFor(x => x.NameAr).NotEmpty().MaximumLength(120);
+        RuleFor(x => x.DescriptionEn).MaximumLength(500);
+        RuleFor(x => x.DescriptionAr).MaximumLength(500);
+        RuleFor(x => x.SupportEmail).EmailAddress().MaximumLength(160).When(x => !string.IsNullOrWhiteSpace(x.SupportEmail));
+        RuleFor(x => x.SupportPhone).MaximumLength(40).When(x => !string.IsNullOrWhiteSpace(x.SupportPhone));
+        RuleFor(x => x.OriginCity).MaximumLength(80).When(x => !string.IsNullOrWhiteSpace(x.OriginCity));
+        RuleFor(x => x.LogoUrl).MaximumLength(500).When(x => !string.IsNullOrWhiteSpace(x.LogoUrl));
         RuleFor(x => x.ReturnPolicyDays).InclusiveBetween(0, 90);
         RuleFor(x => x.EstimatedShippingDays).InclusiveBetween(1, 30);
     }

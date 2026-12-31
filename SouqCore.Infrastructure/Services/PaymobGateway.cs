@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using SouqCore.Application.Abstractions;
 using SouqCore.Application.Common;
 
@@ -15,7 +16,8 @@ namespace SouqCore.Infrastructure.Services;
 /// </summary>
 internal sealed class PaymobGateway(
     HttpClient httpClient,
-    IConfiguration configuration) : IPaymobGateway
+    IConfiguration configuration,
+    IServiceScopeFactory? scopeFactory = null) : IPaymobGateway
 {
     private string BaseUrl => (configuration["Paymob:BaseUrl"] ?? "https://accept.paymob.com").TrimEnd('/');
     private string UnifiedCheckoutBaseUrl => (configuration["Paymob:UnifiedCheckoutBaseUrl"] ?? "https://accept.paymob.com/unifiedcheckout/").TrimEnd('/');
@@ -51,7 +53,8 @@ internal sealed class PaymobGateway(
             throw new Domain.Common.DomainRuleViolationException("PAYMOB_NOT_CONFIGURED", "Paymob gateway is not configured.");
         }
 
-        var factor = string.Equals(Currency, "USD", StringComparison.OrdinalIgnoreCase) ? 1m : UsdToEgpRate;
+        var effectiveRate = await ResolveEffectiveUsdToEgpRateAsync(ct);
+        var factor = string.Equals(Currency, "USD", StringComparison.OrdinalIgnoreCase) ? 1m : effectiveRate;
         var amountCents = (long)decimal.Round(amountUsd * factor * 100m, 0, MidpointRounding.AwayFromZero);
         if (amountCents <= 0)
         {
@@ -96,7 +99,7 @@ internal sealed class PaymobGateway(
 
         var resolvedRedirect = !string.IsNullOrWhiteSpace(redirectionUrl)
             ? redirectionUrl.Trim()
-            : (configuration["Paymob:DefaultRedirectionUrl"] ?? "https://localhost:50155/checkout/paymob-callback");
+            : (configuration["Paymob:DefaultRedirectionUrl"] ?? "https://localhost:4200/checkout/paymob-callback");
 
         var payload = new Dictionary<string, object?>
         {
@@ -195,6 +198,10 @@ internal sealed class PaymobGateway(
 
         var success = ReadJsonBool(obj, "success");
         var pending = ReadJsonBool(obj, "pending");
+        var errorOccured = ReadJsonBool(obj, "error_occured");
+        var isVoided = ReadJsonBool(obj, "is_voided");
+        var isRefunded = ReadJsonBool(obj, "is_refunded");
+        var effectiveSuccess = success && !errorOccured && !isVoided && !isRefunded;
         var amountCents = long.TryParse(ReadJsonString(obj, "amount_cents"), out var cents) ? cents : 0L;
         var currency = ReadJsonString(obj, "currency");
 
@@ -203,7 +210,7 @@ internal sealed class PaymobGateway(
             paymobOrderId,
             merchantRef,
             txnId,
-            success,
+            effectiveSuccess,
             pending,
             amountCents,
             string.IsNullOrWhiteSpace(currency) ? Currency : currency,
@@ -234,6 +241,10 @@ internal sealed class PaymobGateway(
         var merchantRef = GetDict(queryParams, "merchant_order_id");
         var success = ParseBoolString(GetDict(queryParams, "success"));
         var pending = ParseBoolString(GetDict(queryParams, "pending"));
+        var errorOccured = ParseBoolString(GetDict(queryParams, "error_occured"));
+        var isVoided = ParseBoolString(GetDict(queryParams, "is_voided"));
+        var isRefunded = ParseBoolString(GetDict(queryParams, "is_refunded"));
+        var effectiveSuccess = success && !errorOccured && !isVoided && !isRefunded;
         var amountCents = long.TryParse(GetDict(queryParams, "amount_cents"), out var cents) ? cents : 0L;
         var currency = GetDict(queryParams, "currency");
 
@@ -242,7 +253,7 @@ internal sealed class PaymobGateway(
             paymobOrderId,
             string.IsNullOrWhiteSpace(merchantRef) ? null : merchantRef,
             txnId,
-            success,
+            effectiveSuccess,
             pending,
             amountCents,
             string.IsNullOrWhiteSpace(currency) ? Currency : currency,
@@ -251,7 +262,8 @@ internal sealed class PaymobGateway(
 
     public async Task<string> RefundTransactionAsync(string transactionId, decimal amountUsd, CancellationToken ct)
     {
-        var factor = string.Equals(Currency, "USD", StringComparison.OrdinalIgnoreCase) ? 1m : UsdToEgpRate;
+        var effectiveRate = await ResolveEffectiveUsdToEgpRateAsync(ct);
+        var factor = string.Equals(Currency, "USD", StringComparison.OrdinalIgnoreCase) ? 1m : effectiveRate;
         var amountCents = (long)decimal.Round(amountUsd * factor * 100m, 0, MidpointRounding.AwayFromZero);
 
         if (string.IsNullOrWhiteSpace(ApiKey) || !long.TryParse(transactionId, out var numericTxnId))
@@ -283,6 +295,32 @@ internal sealed class PaymobGateway(
 
         var refundJson = await refundResp.Content.ReadFromJsonAsync<JsonElement>(ct);
         return refundJson.TryGetProperty("id", out var rid) ? $"re_paymob_{rid}" : $"re_paymob_{numericTxnId}";
+    }
+
+    private async Task<decimal> ResolveEffectiveUsdToEgpRateAsync(CancellationToken ct)
+    {
+        if (scopeFactory is not null)
+        {
+            try
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var settingsRepo = scope.ServiceProvider.GetService<IPlatformSettingRepository>();
+                if (settingsRepo is not null)
+                {
+                    var cfg = await settingsRepo.GetAsync(ct);
+                    if (cfg is not null && cfg.UsdToEgpRate > 0m)
+                    {
+                        return cfg.UsdToEgpRate;
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback safely to static configuration rate if DB lookup is unavailable
+            }
+        }
+
+        return UsdToEgpRate;
     }
 
     internal string ComputeHmacSha512Hex(string concatenated)

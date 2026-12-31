@@ -79,7 +79,7 @@ public sealed class SystemControlController(
     [ProducesResponseType<ControlPlaneSnapshotDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<ControlPlaneSnapshotDto>> GetSnapshot(CancellationToken ct)
     {
-        var proc = Process.GetCurrentProcess();
+        using var proc = Process.GetCurrentProcess();
         var serverInfo = new ServerRuntimeSnapshot(
             hostEnv.EnvironmentName,
             RuntimeInformation.FrameworkDescription,

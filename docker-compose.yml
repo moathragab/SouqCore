@@ -33,6 +33,20 @@ services:
       timeout: 5s
       retries: 10
 
+  seq:
+    image: datalust/seq:2024.3
+    container_name: souqcore-seq
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      ACCEPT_EULA: "Y"
+      SEQ_CACHE_SYSTEMRAMTARGET: "0.2"
+    ports:
+      - "127.0.0.1:${SEQ_PORT:-5342}:80"
+    volumes:
+      - souqcore_seq_data:/data
+
 volumes:
   souqcore_pg_data:
   souqcore_redis_data:
+  souqcore_seq_data:

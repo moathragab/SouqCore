@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, NgZone, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, NgZone, OnInit, ViewChild, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -57,13 +57,32 @@ export class AuthPage implements OnInit, AfterViewInit {
   vDescEn = '';
   vDescAr = '';
 
+  private viewReady = false;
+
+  constructor() {
+    effect(() => {
+      // Re-render Google Sign-In button with updated locale when language toggles
+      this.i18n.lang();
+      const clientId = this.config.config().googleClientId;
+      if (this.viewReady && clientId && this.googleBtnHost) {
+        this.initGoogleButton(clientId, this.googleBtnHost.nativeElement);
+      }
+    });
+  }
+
   ngOnInit(): void {
+    const existingRole = this.auth.role();
+    if (existingRole) {
+      void this.router.navigateByUrl(this.auth.routeByRole(existingRole));
+      return;
+    }
     if (this.config.config().demoAuthEnabled) {
       void this.auth.loadDemoAccounts();
     }
   }
 
   ngAfterViewInit(): void {
+    this.viewReady = true;
     const clientId = this.config.config().googleClientId;
     if (clientId && this.googleBtnHost) {
       this.initGoogleButton(clientId, this.googleBtnHost.nativeElement);

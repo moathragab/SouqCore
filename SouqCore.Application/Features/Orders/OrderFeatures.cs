@@ -276,6 +276,10 @@ internal sealed class CreateCheckoutHandler(
                 {
                     throw new DomainRuleViolationException("PROVIDER_DISABLED", "Sandbox card checkout is currently paused by system administration.");
                 }
+                if (provider == "Stripe" && !stripeGateway.IsLiveMode && !platformCfg.CardSandboxEnabled)
+                {
+                    throw new DomainRuleViolationException("PROVIDER_DISABLED", "Sandbox card checkout is currently paused by system administration.");
+                }
                 if (!string.IsNullOrWhiteSpace(normalizedCoupon) && !platformCfg.PromoCodesEnabled)
                 {
                     throw new DomainRuleViolationException("PROMOS_DISABLED", "Promotional codes are currently disabled.");
@@ -704,7 +708,7 @@ internal static class OrderPaymentSettlement
         var existing = await reliability.GetWebhookEventAsync("Paymob", verified.EventId, ct);
         if (existing is not null)
         {
-            return new WebhookProcessResult(verified.EventId, "paymob.transaction", AlreadyProcessed: true);
+            return new WebhookProcessResult(verified.EventId, existing.EventType, AlreadyProcessed: true);
         }
 
         if (verified.Pending)
@@ -726,6 +730,14 @@ internal static class OrderPaymentSettlement
 
         if (verified.Success)
         {
+            if (!string.IsNullOrWhiteSpace(verified.Currency) &&
+                !string.Equals(verified.Currency, paymobGateway.Currency, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DomainRuleViolationException(
+                    "PAYMOB_CURRENCY_MISMATCH",
+                    $"Paymob transaction currency '{verified.Currency}' does not match expected '{paymobGateway.Currency}'.");
+            }
+
             return await SettlePaidOrderAsync(
                 order,
                 provider: "Paymob",
@@ -989,7 +1001,8 @@ internal sealed class SimulateOrderPaymentHandler(
     IDemoAuthOptions demoOptions,
     IOrderRepository orders,
     IStripeGateway stripeGateway,
-    ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult> stripeWebhookHandler)
+    ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult> stripeWebhookHandler,
+    IPlatformSettingRepository? settings = null)
     : ICommandHandler<SimulateOrderPaymentCommand, WebhookProcessResult>
 {
     public async Task<WebhookProcessResult> HandleAsync(SimulateOrderPaymentCommand command, CancellationToken ct)
@@ -997,7 +1010,8 @@ internal sealed class SimulateOrderPaymentHandler(
         currentUser.RequireRole(UserRole.Customer);
         var customerId = currentUser.RequireUserId();
 
-        if (!demoOptions.Enabled)
+        var platformCfg = settings is not null ? await settings.GetAsync(ct) : null;
+        if (!demoOptions.Enabled || platformCfg is { CardSandboxEnabled: false })
         {
             throw new ForbiddenAppException("SIMULATION_DISABLED", "Payment simulation is disabled in this environment.");
         }
@@ -1132,6 +1146,7 @@ internal sealed class RequestVendorOrderRefundHandler(
         var shouldRestock = targetSub.Status is VendorOrderStatus.Paid or VendorOrderStatus.Processing;
 
         var now = clock.UtcNow;
+        var refundableCustomerAmount = order.CalculateRefundableCustomerAmount(command.VendorOrderId);
         var subOrder = order.RefundVendorOrder(command.VendorOrderId, now);
 
         string refundRef;
@@ -1141,14 +1156,14 @@ internal sealed class RequestVendorOrderRefundHandler(
             var parts = order.StripePaymentIntentId.Split(':', StringSplitOptions.RemoveEmptyEntries);
             var txnId = parts.Length >= 3 ? parts[2] : (parts.Length >= 2 ? parts[1] : order.OrderNumber);
             refundRef = paymobGateway is not null && paymobGateway.IsConfigured
-                ? await paymobGateway.RefundTransactionAsync(txnId, subOrder.SubtotalAmount.Amount, ct)
+                ? await paymobGateway.RefundTransactionAsync(txnId, refundableCustomerAmount, ct)
                 : $"re_paymob_local_{subOrder.Id:N}";
         }
         else if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId))
         {
             refundRef = await stripeGateway.RefundPaymentAsync(
                 order.StripePaymentIntentId,
-                subOrder.SubtotalAmount.Amount,
+                refundableCustomerAmount,
                 subOrder.SubtotalAmount.Currency,
                 $"refund:{subOrder.Id}",
                 ct);
@@ -1179,7 +1194,7 @@ internal sealed class RequestVendorOrderRefundHandler(
             await reliability.AddOutboxMessageAsync(
                 OutboxMessage.Create(
                     "VendorOrderRefunded",
-                    JsonSerializer.Serialize(new { MasterOrderId = order.Id, VendorOrderId = subOrder.Id, subOrder.SubOrderNumber, refundRef }),
+                    JsonSerializer.Serialize(new { MasterOrderId = order.Id, VendorOrderId = subOrder.Id, subOrder.SubOrderNumber, RefundedCustomerAmount = refundableCustomerAmount, refundRef }),
                     now),
                 token);
 
@@ -1190,8 +1205,8 @@ internal sealed class RequestVendorOrderRefundHandler(
                     order.CustomerId,
                     $"Refund Issued · {subOrder.SubOrderNumber}",
                     $"تم تنفيذ الاسترداد · {subOrder.SubOrderNumber}",
-                    $"A refund of ${subOrder.SubtotalAmount.Amount:0.00} has been processed (Ref: {refundRef}).",
-                    $"تم استرداد مبلغ ${subOrder.SubtotalAmount.Amount:0.00} بنجاح (المرجع: {refundRef}).",
+                    $"A refund of ${refundableCustomerAmount:0.00} has been processed (Ref: {refundRef}).",
+                    $"تم استرداد مبلغ ${refundableCustomerAmount:0.00} بنجاح (المرجع: {refundRef}).",
                     NotificationCategory.Payment,
                     "/orders",
                     now);

@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SouqCore.Application.Abstractions;
 using SouqCore.Application.Features.Account;
 using SouqCore.Application.Features.Catalog;
@@ -37,6 +38,7 @@ public sealed class AccountController(IDispatcher dispatcher) : ControllerBase
         Ok(await dispatcher.SendCommandAsync(command, ct));
 
     [HttpPost("change-password")]
+    [EnableRateLimiting("auth")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangePasswordCommand command,

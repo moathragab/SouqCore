@@ -1,6 +1,8 @@
-<div class="sc-toast-stack" role="status" aria-live="polite">
+<div class="sc-toast-stack" aria-live="polite">
   @for (toast of toastService.toasts(); track toast.id) {
-    <div [class]="'sc-toast sc-toast-' + toast.tone">
+    <div
+      [class]="'sc-toast sc-toast-' + toast.tone"
+      [attr.role]="toast.tone === 'error' ? 'alert' : 'status'">
       <div class="sc-toast-content">
         <strong>{{ toast.title }}</strong>
         @if (toast.body) {

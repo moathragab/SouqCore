@@ -212,9 +212,29 @@ html[lang='ar'] .serif-accent {
   white-space: nowrap;
 }
 
+@keyframes scShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 .sc-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.sc-btn:focus-visible,
+.sc-tab-btn:focus-visible,
+.sc-cat-pill:focus-visible,
+.sc-studio-card:focus-visible,
+.sc-bell-btn:focus-visible,
+.sc-wish-btn:focus-visible,
+.sc-nav-links a:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 
 .sc-btn-primary {

@@ -53,8 +53,12 @@ public class AuditHardeningEdgeCaseTests
         Assert.Equal(UserRole.Customer, googleSession.User.Role);
         Assert.Equal("google.buyer@souqcore.dev", googleSession.User.Email);
 
+        var seededDemo = User.Create("customer@souqcore.dev", "Omar Khaled", "HASH::Customer123!", UserRole.Customer, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(seededDemo);
+
         var demos = await harness.Dispatcher.SendQueryAsync(new GetDemoAccountsQuery());
-        Assert.Contains(demos, d => d.Email == "google.buyer@souqcore.dev");
+        Assert.Contains(demos, d => d.Email == "customer@souqcore.dev");
+        Assert.DoesNotContain(demos, d => d.Email == "google.buyer@souqcore.dev");
 
         harness.DemoOptions.Enabled = false;
         var emptyDemos = await harness.Dispatcher.SendQueryAsync(new GetDemoAccountsQuery());

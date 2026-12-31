@@ -98,7 +98,13 @@ public sealed class ChangePasswordValidator : AbstractValidator<ChangePasswordCo
 {
     public ChangePasswordValidator()
     {
-        RuleFor(x => x.NewPassword).NotEmpty().MinimumLength(8).MaximumLength(120);
+        RuleFor(x => x.NewPassword)
+            .NotEmpty()
+            .MinimumLength(8)
+            .MaximumLength(120)
+            .Matches("[A-Z]").WithMessage("Password must contain an uppercase letter.")
+            .Matches("[a-z]").WithMessage("Password must contain a lowercase letter.")
+            .Matches("[0-9]").WithMessage("Password must contain a digit.");
     }
 }
 
@@ -165,7 +171,7 @@ public sealed class SaveCustomerAddressValidator : AbstractValidator<SaveCustome
         RuleFor(x => x.Phone).MaximumLength(40);
         RuleFor(x => x.City).NotEmpty().MaximumLength(100);
         RuleFor(x => x.StreetAddress).NotEmpty().MaximumLength(250);
-        RuleFor(x => x.PostalCode).MaximumLength(24).When(x => !string.IsNullOrWhiteSpace(x.PostalCode));
+        RuleFor(x => x.PostalCode).MaximumLength(20).When(x => !string.IsNullOrWhiteSpace(x.PostalCode));
     }
 }
 
@@ -419,6 +425,10 @@ internal sealed class SubmitProductReviewHandler(
         if (settings is not null)
         {
             var cfg = await settings.GetAsync(ct);
+            if (cfg is { MaintenanceModeEnabled: true })
+            {
+                throw new ForbiddenAppException("MAINTENANCE_MODE", "Submitting reviews is temporarily paused during scheduled maintenance.");
+            }
             if (cfg is { ReviewsEnabled: false })
             {
                 throw new ForbiddenAppException("REVIEWS_DISABLED", "Customer reviews are currently paused.");

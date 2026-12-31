@@ -12,7 +12,7 @@ namespace SouqCore.Server.Controllers.v1;
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/auth")]
 [Produces("application/json")]
-public sealed class AuthController(IDispatcher dispatcher) : ControllerBase
+public sealed class AuthController(IDispatcher dispatcher, IConfiguration configuration) : ControllerBase
 {
     public const string RefreshCookieName = "souqcore_refresh";
 
@@ -126,14 +126,7 @@ public sealed class AuthController(IDispatcher dispatcher) : ControllerBase
             : Request.Cookies[RefreshCookieName];
 
         await dispatcher.SendCommandAsync(new LogoutCommand(token), ct);
-        Response.Cookies.Delete(RefreshCookieName, new CookieOptions
-        {
-            HttpOnly = true,
-            IsEssential = true,
-            SameSite = SameSiteMode.Lax,
-            Secure = Request.IsHttps,
-            Path = "/api/v1/auth"
-        });
+        Response.Cookies.Delete(RefreshCookieName, BuildRefreshCookieOptions(expires: null));
         return NoContent();
     }
 
@@ -148,14 +141,28 @@ public sealed class AuthController(IDispatcher dispatcher) : ControllerBase
 
     private void AppendRefreshCookie(string refreshToken)
     {
-        Response.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
+        Response.Cookies.Append(
+            RefreshCookieName,
+            refreshToken,
+            BuildRefreshCookieOptions(DateTimeOffset.UtcNow.AddDays(14)));
+    }
+
+    private CookieOptions BuildRefreshCookieOptions(DateTimeOffset? expires)
+    {
+        var requireSecure = configuration.GetValue<bool>("Auth:RequireSecureCookies");
+        var sameSiteRaw = configuration["Auth:CookieSameSite"] ?? "Lax";
+        var sameSite = Enum.TryParse<SameSiteMode>(sameSiteRaw, ignoreCase: true, out var parsed)
+            ? parsed
+            : SameSiteMode.Lax;
+
+        return new CookieOptions
         {
             HttpOnly = true,
             IsEssential = true,
-            SameSite = SameSiteMode.Lax,
-            Secure = Request.IsHttps,
+            SameSite = sameSite,
+            Secure = requireSecure || Request.IsHttps || sameSite == SameSiteMode.None,
             Path = "/api/v1/auth",
-            Expires = DateTimeOffset.UtcNow.AddDays(14)
-        });
+            Expires = expires
+        };
     }
 }

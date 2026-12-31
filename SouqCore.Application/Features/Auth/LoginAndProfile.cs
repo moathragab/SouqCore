@@ -81,6 +81,10 @@ internal sealed class GoogleLoginHandler(
             if (settings is not null)
             {
                 var cfg = await settings.GetAsync(ct);
+                if (cfg is { MaintenanceModeEnabled: true })
+                {
+                    throw new ForbiddenAppException("MAINTENANCE_MODE", "Account registration is temporarily paused during maintenance.");
+                }
                 if (cfg is { RegistrationOpen: false })
                 {
                     throw new ForbiddenAppException("REGISTRATION_PAUSED", "New account registration is currently paused.");
@@ -113,8 +117,21 @@ internal sealed class GoogleLoginHandler(
 
             if (string.IsNullOrEmpty(user.GoogleSubject))
             {
+                if (user.Role != UserRole.Customer)
+                {
+                    throw new ForbiddenAppException(
+                        "GOOGLE_LINK_FORBIDDEN",
+                        "Staff and vendor accounts must sign in with email and password.");
+                }
+
                 user.LinkGoogleSubject(info.Subject);
                 await unitOfWork.SaveChangesAsync(ct);
+            }
+            else if (!string.Equals(user.GoogleSubject, info.Subject, StringComparison.Ordinal))
+            {
+                throw new ForbiddenAppException(
+                    "GOOGLE_ACCOUNT_MISMATCH",
+                    "Google identity does not match the linked account.");
             }
         }
 
@@ -237,7 +254,12 @@ internal sealed class DemoLoginHandler(
         User? user;
         if (!string.IsNullOrWhiteSpace(command.Email))
         {
-            user = await users.GetByEmailAsync(command.Email.Trim().ToLowerInvariant(), ct);
+            var normalizedDemoEmail = command.Email.Trim().ToLowerInvariant();
+            if (!OfficialDemoCatalog.IsOfficialDemoEmail(normalizedDemoEmail))
+            {
+                throw new ForbiddenAppException("DEMO_ACCOUNT_ONLY", "One-click demo login is restricted to curated demo accounts.");
+            }
+            user = await users.GetByEmailAsync(normalizedDemoEmail, ct);
             if (user is not null && user.Role != command.Role)
             {
                 throw new ForbiddenAppException("DEMO_ROLE_MISMATCH", "Demo account does not match requested role.");
@@ -246,7 +268,8 @@ internal sealed class DemoLoginHandler(
         else
         {
             var roleUsers = await users.ListByRoleAsync(command.Role, ct);
-            user = roleUsers.FirstOrDefault(u => u.IsActive);
+            user = roleUsers.FirstOrDefault(u => u.IsActive && OfficialDemoCatalog.IsOfficialDemoEmail(u.Email))
+                ?? roleUsers.FirstOrDefault(u => u.IsActive);
         }
 
         if (user is null || !user.IsActive)
@@ -256,6 +279,23 @@ internal sealed class DemoLoginHandler(
 
         return await AuthSessionMapper.IssuePersistedSessionAsync(user, stores, refreshTokens, unitOfWork, jwtTokens, clock.UtcNow, ct);
     }
+}
+
+internal static class OfficialDemoCatalog
+{
+    public static readonly HashSet<string> Emails = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "customer@souqcore.dev",
+        "sara@souqcore.dev",
+        "admin@souqcore.dev",
+        "vendor.nord@souqcore.dev",
+        "vendor.kinetik@souqcore.dev",
+        "vendor.atelier@souqcore.dev",
+        "vendor.pending@souqcore.dev"
+    };
+
+    public static bool IsOfficialDemoEmail(string? email) =>
+        !string.IsNullOrWhiteSpace(email) && Emails.Contains(email.Trim());
 }
 
 public sealed record GetDemoAccountsQuery : IQuery<IReadOnlyList<DemoAccountDto>>;
@@ -275,7 +315,8 @@ internal sealed class GetDemoAccountsHandler(
         var storeByOwner = (await stores.ListAllAsync(null, ct)).ToDictionary(s => s.OwnerUserId);
 
         var result = new List<DemoAccountDto>();
-        foreach (var u in customers.Concat(vendors).Concat(admins).Where(u => u.IsActive && !IsSyntheticTestEmail(u.Email)))
+        foreach (var u in customers.Concat(admins).Concat(vendors)
+                     .Where(u => u.IsActive && OfficialDemoCatalog.IsOfficialDemoEmail(u.Email)))
         {
             storeByOwner.TryGetValue(u.Id, out var store);
             result.Add(new DemoAccountDto(
@@ -289,16 +330,6 @@ internal sealed class GetDemoAccountsHandler(
         }
 
         return result;
-    }
-
-    private static bool IsSyntheticTestEmail(string email)
-    {
-        var at = email.IndexOf('@');
-        var local = at > 0 ? email[..at] : email;
-        return local.StartsWith("cookie_buyer_", StringComparison.OrdinalIgnoreCase)
-            || local.StartsWith("test_", StringComparison.OrdinalIgnoreCase)
-            || local.StartsWith("e2e_", StringComparison.OrdinalIgnoreCase)
-            || local.Length > 32;
     }
 }
 
@@ -314,6 +345,11 @@ internal sealed class GetCurrentUserHandler(
         var userId = currentUser.RequireUserId();
         var user = await users.GetByIdAsync(userId, ct)
             ?? throw new UnauthorizedAppException("USER_NOT_FOUND", "Authenticated user was not found.");
+
+        if (!user.IsActive)
+        {
+            throw new ForbiddenAppException("USER_INACTIVE", "This account has been deactivated.");
+        }
 
         VendorStore? store = null;
         if (user.Role == UserRole.Vendor)

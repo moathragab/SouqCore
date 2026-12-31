@@ -97,7 +97,7 @@
                     <div class="sc-order-actions-inline">
                       @if (!addr.isDefault) {
                         <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="setDefaultAddress(addr)">
-                          {{ i18n.t().defaultAddressBadge }}
+                          {{ i18n.pick('Set as Default', 'تعيين كافتراضي') }}
                         </button>
                       }
                       <button type="button" class="sc-btn sc-btn-danger sc-btn-sm" (click)="deleteAddress(addr.id)">
@@ -105,7 +105,7 @@
                       </button>
                     </div>
                   </div>
-                  <div class="sc-muted-text">{{ addr.recipientName }} · {{ addr.phone }}</div>
+                  <div class="sc-muted-text">{{ addr.recipientName }} · <span dir="ltr">{{ addr.phone }}</span></div>
                   <div>{{ addr.city }} — {{ addr.streetAddress }}</div>
                 </div>
               }
@@ -129,7 +129,7 @@
             <div class="sc-two-col">
               <label class="sc-field">
                 <span>{{ i18n.t().phoneLabel }}</span>
-                <input type="tel" class="sc-input mono" name="addrPhone" [(ngModel)]="addrPhone" required />
+                <input type="tel" dir="ltr" class="sc-input mono" name="addrPhone" [(ngModel)]="addrPhone" required />
               </label>
               <label class="sc-field">
                 <span>{{ i18n.t().shippingCity }}</span>
