@@ -305,13 +305,13 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                   ),
                   if (hasGoogle) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     const Divider(
                       height: 1,
                       thickness: 1,
                       color: SouqColors.borderSubtle,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 10),
                     if (GoogleAuthService.supportsInteractiveButton)
                       SizedBox(
                         width: double.infinity,
@@ -329,6 +329,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       )
                     else if (kIsWeb)
                       GoogleAuthService.buildWebButton(isArabic: widget.state.isArabic),
+                    const SizedBox(height: 4),
                   ],
                 ],
               ),

@@ -21,8 +21,9 @@ Widget buildGoogleWebSignInButton({bool isArabic = false}) {
     return SizedBox(
       key: ValueKey('souq-gsi-web-$locale'),
       width: double.infinity,
-      height: 46,
-      child: Center(
+      height: 50,
+      child: Align(
+        alignment: Alignment.topCenter,
         child: RepaintBoundary(
           child: web_only.renderButton(configuration: config),
         ),
