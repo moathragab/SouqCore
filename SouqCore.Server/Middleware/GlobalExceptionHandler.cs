@@ -133,6 +133,13 @@ internal sealed class GlobalExceptionHandler(
                 b.Message,
                 null),
 
+            System.Text.Json.JsonException => (
+                StatusCodes.Status400BadRequest,
+                "Invalid JSON",
+                "INVALID_JSON",
+                "Request payload is not valid JSON.",
+                null),
+
             _ => (
                 StatusCodes.Status500InternalServerError,
                 "Internal Server Error",

@@ -332,6 +332,11 @@ internal sealed class PaymobGateway(
 
     private void VerifyHmacOrThrow(string concatenated, string receivedHmac)
     {
+        if (string.IsNullOrWhiteSpace(HmacSecret))
+        {
+            throw new UnauthorizedAppException("PAYMOB_NOT_CONFIGURED", "Paymob HMAC verification secret is not configured.");
+        }
+
         var expectedHex = ComputeHmacSha512Hex(concatenated);
         var receivedHex = receivedHmac.Trim().ToLowerInvariant();
 

@@ -239,9 +239,19 @@ export class CartCheckoutPage implements OnInit, OnDestroy {
     this.checkoutError.set(null);
     this.checkoutWarning.set(null);
     this.cardError.set(null);
-    this.submitting.set(true);
 
     const provider = this.selectedProvider();
+    if (!provider || !this.supportedProviders().includes(provider)) {
+      this.checkoutError.set(
+        this.i18n.pick(
+          'All payment gateways are temporarily paused by system administration.',
+          'جميع بوابات الدفع متوقفة مؤقتاً من إدارة النظام.'
+        )
+      );
+      return;
+    }
+
+    this.submitting.set(true);
     const idempotencyKey = `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const returnUrl = typeof window !== 'undefined' ? `${window.location.origin}/checkout/paymob-callback` : undefined;
 

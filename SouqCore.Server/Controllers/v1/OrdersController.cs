@@ -144,9 +144,8 @@ public sealed class OrdersController(
             return;
         }
 
-        var origin = $"{uri.Scheme}://{uri.Authority}";
-        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-            ?? ["https://localhost:4200", "http://localhost:4200", "http://127.0.0.1:4300", "http://localhost:4300"];
+        var origin = $"{uri.Scheme}://{uri.Authority}".TrimEnd('/');
+        var allowedOrigins = CorsOriginHelpers.ResolveAllowedOrigins(configuration);
 
         if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
         {

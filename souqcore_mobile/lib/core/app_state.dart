@@ -60,6 +60,7 @@ class SouqAppState extends ChangeNotifier {
   })  : _externalOnAuthExpired = onAuthExpired,
         api = apiClient ?? SouqCoreApiClient() {
     api.onAuthExpired = _handleAuthExpired;
+    api.onTokensRefreshed = _handleTokensRefreshed;
     if (enableRealtime) {
       _realtime = SouqCoreRealtimeClient(
         baseUrlProvider: () => api.baseUrl,
@@ -76,6 +77,12 @@ class SouqAppState extends ChangeNotifier {
     } else {
       _realtime = null;
     }
+  }
+
+  void _handleTokensRefreshed() {
+    if (_realtime == null) return;
+    _realtime.stop();
+    _realtime.start();
   }
 
   void _handleAuthExpired() {
@@ -125,7 +132,12 @@ class SouqAppState extends ChangeNotifier {
         isArabic = prefs.getString(_langPrefKey) == 'ar';
         final savedUrl = prefs.getString(_apiUrlPrefKey);
         if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-          api.setBaseUrlOverride(savedUrl);
+          final isLocalDevUrl = savedUrl.contains('localhost') ||
+              savedUrl.contains('127.0.0.1') ||
+              savedUrl.contains('10.0.2.2');
+          if (!SouqCoreApiClient.hasCompiledApiUrl || !isLocalDevUrl) {
+            api.setBaseUrlOverride(savedUrl);
+          }
         }
       } catch (_) {}
 

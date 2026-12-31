@@ -83,6 +83,7 @@ export class AccountPage implements OnInit {
         next: (updated) => {
           this.saving.set(false);
           this.settings.set(updated);
+          this.auth.user.update((cur) => (cur ? { ...cur, fullName: updated.fullName } : cur));
           this.i18n.setLanguage(updated.preferredLanguage);
           this.toast.show(
             this.i18n.t().accountTitle,

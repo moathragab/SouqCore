@@ -12,9 +12,10 @@ public static class ConnectionStringHelpers
 {
     public static string ResolvePostgresConnectionString(IConfiguration configuration)
     {
-        var raw = configuration.GetConnectionString("DefaultConnection")
-                  ?? configuration["DATABASE_URL"]
-                  ?? "Host=localhost;Port=5434;Database=souqcore;Username=souqcore;Password=souqcore_dev_password_change_me";
+        var raw = FirstNonEmpty(
+            configuration.GetConnectionString("DefaultConnection"),
+            configuration["DATABASE_URL"],
+            "Host=localhost;Port=5434;Database=souqcore;Username=souqcore;Password=souqcore_dev_password_change_me");
 
         if (!raw.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
             !raw.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
@@ -22,15 +23,27 @@ public static class ConnectionStringHelpers
             var builder = new NpgsqlConnectionStringBuilder(raw);
             if (builder.MaxPoolSize <= 0 || builder.MaxPoolSize > 25) builder.MaxPoolSize = 20;
             if (builder.Timeout <= 0 || builder.Timeout > 10) builder.Timeout = 5;
+            if (builder.KeepAlive <= 0) builder.KeepAlive = 30;
+            if (builder.ConnectionIdleLifetime <= 0) builder.ConnectionIdleLifetime = 60;
             return builder.ConnectionString;
         }
 
         return ParsePostgresUri(raw).ConnectionString;
     }
 
+    public static string CreateHangfirePostgresConnectionString(string baseConnectionString, int maxPoolSize = 5)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(baseConnectionString)
+        {
+            MaxPoolSize = Math.Clamp(maxPoolSize, 2, 10),
+            MinPoolSize = 0
+        };
+        return builder.ConnectionString;
+    }
+
     public static ConfigurationOptions? ResolveRedisOptions(IConfiguration configuration)
     {
-        var raw = configuration.GetConnectionString("Redis") ?? configuration["REDIS_URL"];
+        var raw = FirstNonEmpty(configuration.GetConnectionString("Redis"), configuration["REDIS_URL"]);
         if (string.IsNullOrWhiteSpace(raw)) return null;
 
         ConfigurationOptions options;
@@ -84,6 +97,19 @@ public static class ConnectionStringHelpers
         return options;
     }
 
+    private static string FirstNonEmpty(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
     private static NpgsqlConnectionStringBuilder ParsePostgresUri(string uriString)
     {
         var uri = new Uri(uriString);
@@ -94,7 +120,9 @@ public static class ConnectionStringHelpers
             Database = uri.AbsolutePath.TrimStart('/'),
             SslMode = SslMode.Require,
             MaxPoolSize = 20,
-            Timeout = 5
+            Timeout = 5,
+            KeepAlive = 30,
+            ConnectionIdleLifetime = 60
         };
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
@@ -116,9 +144,13 @@ public static class ConnectionStringHelpers
                 if (kv.Length != 2) continue;
                 var key = Uri.UnescapeDataString(kv[0]).ToLowerInvariant();
                 var val = Uri.UnescapeDataString(kv[1]);
-                if (key == "sslmode" && Enum.TryParse<SslMode>(val, ignoreCase: true, out var ssl))
+                if (key == "sslmode" && Enum.TryParse<SslMode>(val.Replace("-", ""), ignoreCase: true, out var ssl))
                 {
                     builder.SslMode = ssl;
+                }
+                else if (key == "channel_binding" && Enum.TryParse<ChannelBinding>(val, ignoreCase: true, out var cb))
+                {
+                    builder.ChannelBinding = cb;
                 }
             }
         }

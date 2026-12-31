@@ -636,4 +636,30 @@ void main() {
     expect(dto.refundReason, 'Damaged parcel');
     expect(dto.refundReviewNote, 'Awaiting warehouse check');
   });
+
+  test('PaymobConfirmResult does not treat replayed failures or late auto-refunds as succeeded', () {
+    final replayedFail = PaymobConfirmResult.fromJson({
+      'eventId': 'txn_1',
+      'eventType': 'paymob.transaction.failed',
+      'alreadyProcessed': true,
+      'latePaymentRefundTriggered': false,
+    });
+    expect(replayedFail.succeeded, isFalse);
+
+    final lateAutoRefund = PaymobConfirmResult.fromJson({
+      'eventId': 'txn_2',
+      'eventType': 'paymob.transaction.succeeded',
+      'alreadyProcessed': false,
+      'latePaymentRefundTriggered': true,
+    });
+    expect(lateAutoRefund.succeeded, isFalse);
+
+    final genuineSuccess = PaymobConfirmResult.fromJson({
+      'eventId': 'txn_3',
+      'eventType': 'paymob.transaction.succeeded',
+      'alreadyProcessed': true,
+      'latePaymentRefundTriggered': false,
+    });
+    expect(genuineSuccess.succeeded, isTrue);
+  });
 }

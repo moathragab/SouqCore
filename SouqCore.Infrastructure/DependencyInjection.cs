@@ -86,15 +86,24 @@ public static class DependencyInjection
         var hangfireEnabled = !string.Equals(configuration["Hangfire:Enabled"], "false", StringComparison.OrdinalIgnoreCase);
         if (hangfireEnabled)
         {
+            var hangfireConn = ConnectionStringHelpers.CreateHangfirePostgresConnectionString(pgConn, maxPoolSize: 5);
             services.AddHangfire(hf => hf
                 .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
                 .UseSimpleAssemblyNameTypeSerializer()
                 .UseRecommendedSerializerSettings()
-                .UsePostgreSqlStorage(o => o.UseNpgsqlConnection(pgConn)));
+                .UsePostgreSqlStorage(
+                    o => o.UseNpgsqlConnection(hangfireConn),
+                    new PostgreSqlStorageOptions
+                    {
+                        QueuePollInterval = TimeSpan.FromSeconds(30),
+                        InvisibilityTimeout = TimeSpan.FromMinutes(5),
+                        DistributedLockTimeout = TimeSpan.FromMinutes(2)
+                    }));
 
             services.AddHangfireServer(options =>
             {
                 options.WorkerCount = 2;
+                options.SchedulePollingInterval = TimeSpan.FromSeconds(30);
             });
         }
 

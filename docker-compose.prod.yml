@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: souqcore-prod-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=80"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-souqcore}
+      POSTGRES_USER: ${POSTGRES_USER:-souqcore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - souqcore_prod_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-souqcore} -d ${POSTGRES_DB:-souqcore}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: souqcore-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - souqcore_prod_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  souqcore:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: souqcore-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-souqcore};Username=${POSTGRES_USER:-souqcore};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env};Keepalive=30;Connection Idle Lifetime=60;Maximum Pool Size=20"
+      ConnectionStrings__Redis: "redis:6379,abortConnect=false,connectTimeout=3000,syncTimeout=3000"
+      Jwt__Issuer: ${JWT_ISSUER:-SouqCore}
+      Jwt__Audience: ${JWT_AUDIENCE:-SouqCoreClients}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set strong JWT_SIGNING_KEY (>=32 chars) in .env}
+      Cors__AllowedOrigins: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080}
+      Auth__RequireSecureCookies: ${AUTH_REQUIRE_SECURE_COOKIES:-false}
+      Auth__CookieSameSite: ${AUTH_COOKIE_SAMESITE:-Lax}
+      ReverseProxy__TrustForwardedHeaders: ${TRUST_FORWARDED_HEADERS:-true}
+      HttpsRedirection__Enabled: ${HTTPS_REDIRECTION_ENABLED:-false}
+      Seed__EnableDemoData: ${SEED_DEMO_DATA:-true}
+      Hangfire__Enabled: ${HANGFIRE_ENABLED:-true}
+      Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+      Google__AndroidClientId: ${GOOGLE_ANDROID_CLIENT_ID:-}
+      Cloudinary__Url: ${CLOUDINARY_URL:-}
+      Paymob__PublicKey: ${PAYMOB_PUBLIC_KEY:-}
+      Paymob__SecretKey: ${PAYMOB_SECRET_KEY:-}
+      Paymob__HmacSecret: ${PAYMOB_HMAC_SECRET:-}
+      Paymob__CardIntegrationId: ${PAYMOB_CARD_INTEGRATION_ID:-0}
+      Paymob__Currency: ${PAYMOB_CURRENCY:-EGP}
+      Paymob__UsdToEgpRate: ${PAYMOB_USD_TO_EGP_RATE:-50.00}
+    volumes:
+      - souqcore_prod_uploads:/app/wwwroot/uploads
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+volumes:
+  souqcore_prod_pg_data:
+  souqcore_prod_redis_data:
+  souqcore_prod_uploads:

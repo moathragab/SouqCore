@@ -537,4 +537,89 @@ public sealed class SecurityAndFinancialAuditTests(SouqCoreApiFactory factory)
         Assert.Equal(RefundRequestStatus.Approved, approvedSub.RefundRequestStatus);
         Assert.Equal("Approved after photo check", approvedSub.RefundReviewNote);
     }
+
+    [Fact]
+    public async Task PreDeploymentHardening_Blocks_DeactivatedJwt_CrossProviderWebhook_And_UnknownApiFallback()
+    {
+        using var publicClient = factory.CreateClient();
+        using var adminClient = factory.CreateClient();
+
+        // 1. Unknown /api/* route returns 404 ProblemDetails JSON (never 200 SPA index.html)
+        var unknownApiResp = await publicClient.GetAsync("/api/v1/does-not-exist");
+        Assert.Equal(HttpStatusCode.NotFound, unknownApiResp.StatusCode);
+        var unknownProblem = await unknownApiResp.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+        Assert.Equal("ENDPOINT_NOT_FOUND", unknownProblem?.Extensions["code"]?.ToString());
+
+        // 2. Malformed JSON sent to Paymob webhook returns 400 INVALID_JSON (never 500)
+        var badJsonResp = await publicClient.PostAsync(
+            "/api/v1/webhooks/paymob?hmac=abc",
+            new StringContent("{not-valid-json", System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, badJsonResp.StatusCode);
+
+        // 3. Cross-provider confusion: Stripe webhook MUST reject paymob:* paymentIntentId
+        var gateway = new StripeGateway(new ConfigurationBuilder().Build());
+        var crossPayload = JsonSerializer.Serialize(new
+        {
+            id = $"evt_cross_{Guid.NewGuid():N}",
+            type = "payment_intent.succeeded",
+            paymentIntentId = "paymob:999888777"
+        });
+        var crossReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/webhooks/stripe")
+        {
+            Content = new StringContent(crossPayload, System.Text.Encoding.UTF8, "application/json")
+        };
+        crossReq.Headers.Add("Stripe-Signature", gateway.ComputeSimulatedSignature(crossPayload));
+        var crossResp = await publicClient.SendAsync(crossReq);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, crossResp.StatusCode);
+
+        // 4. Deactivating a user invalidates their existing JWT immediately (not 30 min later)
+        var adminSession = (await (await adminClient.PostAsJsonAsync(
+            "/api/v1/auth/login",
+            new LoginCommand("admin@souqcore.dev", "Admin123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminSession.Tokens.AccessToken);
+
+        using var freshUserClient = factory.CreateClient();
+        var freshEmail = $"deact_{Guid.NewGuid():N}@souqcore.dev";
+        var regResp = await freshUserClient.PostAsJsonAsync(
+            "/api/v1/auth/register/customer",
+            new RegisterCustomerCommand(freshEmail, "Temp Buyer", "TempPass123!"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, regResp.StatusCode);
+        var freshSession = (await regResp.Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        freshUserClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", freshSession.Tokens.AccessToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await freshUserClient.GetAsync("/api/v1/cart")).StatusCode);
+
+        // Admin deactivates the user
+        var deactResp = await adminClient.PatchAsJsonAsync(
+            $"/api/v1/admin/users/{freshSession.User.Id}/status",
+            new AdminController.SetActiveRequest(false),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, deactResp.StatusCode);
+
+        // Existing valid-signature JWT is rejected IMMEDIATELY with 401
+        Assert.Equal(HttpStatusCode.Unauthorized, (await freshUserClient.GetAsync("/api/v1/cart")).StatusCode);
+    }
+
+    [Fact]
+    public void CloudDeploymentHelpers_Normalize_CorsScalars_And_EmptyDefaultConnectionFallback()
+    {
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = "",
+                ["DATABASE_URL"] = "postgresql://postgres.demo:Pass%40123@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full",
+                ["Cors:AllowedOrigins"] = "https://souqcore-mobile.workers.dev/ , https://souqcore.up.railway.app"
+            })
+            .Build();
+
+        var origins = SouqCore.Server.Security.CorsOriginHelpers.ResolveAllowedOrigins(cfg);
+        Assert.Contains("https://souqcore-mobile.workers.dev", origins);
+        Assert.Contains("https://souqcore.up.railway.app", origins);
+
+        var pg = SouqCore.Infrastructure.Persistence.ConnectionStringHelpers.ResolvePostgresConnectionString(cfg);
+        Assert.Contains("aws-0-eu-west-1.pooler.supabase.com", pg);
+        Assert.Contains("Pass@123", pg);
+    }
 }

@@ -81,16 +81,19 @@ export class VendorStudioPage implements OnInit {
   private lastSeenVo = this.realtime.lastVendorOrderEvent();
   private lastSeenLs = this.realtime.lastLowStockEvent();
   private lastSeenCfg = this.realtime.publicConfigPulse();
+  private lastSeenCat = this.realtime.catalogPulse();
 
   constructor() {
     effect(() => {
       const vo = this.realtime.lastVendorOrderEvent();
       const ls = this.realtime.lastLowStockEvent();
       const cfg = this.realtime.publicConfigPulse();
-      if (vo !== this.lastSeenVo || ls !== this.lastSeenLs || cfg !== this.lastSeenCfg) {
+      const cat = this.realtime.catalogPulse();
+      if (vo !== this.lastSeenVo || ls !== this.lastSeenLs || cfg !== this.lastSeenCfg || cat !== this.lastSeenCat) {
         this.lastSeenVo = vo;
         this.lastSeenLs = ls;
         this.lastSeenCfg = cfg;
+        this.lastSeenCat = cat;
         this.loadDashboard(false);
       }
     });

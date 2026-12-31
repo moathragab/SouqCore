@@ -588,11 +588,41 @@ internal sealed class ProcessStripeWebhookHandler(
     IClock clock,
     ICouponRepository? coupons = null,
     INotificationRepository? notifications = null,
-    IVendorStoreRepository? stores = null) : ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult>
+    IVendorStoreRepository? stores = null,
+    IPlatformSettingRepository? settings = null) : ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult>
 {
     public async Task<WebhookProcessResult> HandleAsync(ProcessStripeWebhookCommand command, CancellationToken ct)
     {
         var verified = stripeGateway.VerifyAndParseWebhook(command.PayloadJson, command.SignatureHeader);
+        if (verified.PaymentIntentId.StartsWith("paymob:", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DomainRuleViolationException(
+                "STRIPE_PROVIDER_MISMATCH",
+                "Stripe webhook cannot settle a Paymob payment order.");
+        }
+
+        if (!stripeGateway.IsLiveMode &&
+            (verified.EventType == "payment_intent.succeeded" || verified.EventType == "payment_intent.payment_failed"))
+        {
+            if (!verified.PaymentIntentId.StartsWith("pi_sim_", StringComparison.Ordinal))
+            {
+                throw new UnauthorizedAppException(
+                    "STRIPE_SIMULATION_MISMATCH",
+                    "Simulated Stripe webhook may only settle simulated payment intents.");
+            }
+
+            if (settings is not null)
+            {
+                var cfg = await settings.GetAsync(ct);
+                if (cfg is { CardSandboxEnabled: false })
+                {
+                    throw new ForbiddenAppException(
+                        "SIMULATION_DISABLED",
+                        "Sandbox card settlement is disabled by system administration.");
+                }
+            }
+        }
+
         var existing = await reliability.GetWebhookEventAsync("Stripe", verified.EventId, ct);
         if (existing is not null)
         {
@@ -743,6 +773,13 @@ internal static class OrderPaymentSettlement
 
         if (verified.Success)
         {
+            if (verified.AmountCents <= 0)
+            {
+                throw new DomainRuleViolationException(
+                    "PAYMOB_AMOUNT_INVALID",
+                    "Paymob transaction amount must be positive.");
+            }
+
             if (!string.IsNullOrWhiteSpace(verified.Currency) &&
                 !string.Equals(verified.Currency, paymobGateway.Currency, StringComparison.OrdinalIgnoreCase))
             {
@@ -1064,7 +1101,8 @@ internal sealed class ReleaseExpiredReservationsHandler(
     IInventoryRepository inventories,
     IOrderRepository orders,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<ReleaseExpiredReservationsCommand, int>
+    IClock clock,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<ReleaseExpiredReservationsCommand, int>
 {
     public async Task<int> HandleAsync(ReleaseExpiredReservationsCommand command, CancellationToken ct)
     {
@@ -1076,6 +1114,7 @@ internal sealed class ReleaseExpiredReservationsHandler(
             .ToDictionary(i => i.ProductId);
 
         var releasedCount = 0;
+        var cancelledOrders = new List<(Guid CustomerId, Guid OrderId, string OrderNumber, MasterOrderStatus Status)>();
 
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
@@ -1085,6 +1124,7 @@ internal sealed class ReleaseExpiredReservationsHandler(
                 if (order is not null && (order.Status == MasterOrderStatus.Pending || order.Status == MasterOrderStatus.Reserved))
                 {
                     order.Cancel(now);
+                    cancelledOrders.Add((order.CustomerId, order.Id, order.OrderNumber, order.Status));
                 }
 
                 foreach (var res in group)
@@ -1102,6 +1142,15 @@ internal sealed class ReleaseExpiredReservationsHandler(
             await unitOfWork.SaveChangesAsync(token);
             return releasedCount;
         }, ct);
+
+        if (realtimeNotifier is not null && releasedCount > 0)
+        {
+            foreach (var co in cancelledOrders)
+            {
+                await realtimeNotifier.NotifyMasterOrderUpdatedAsync(co.CustomerId, co.OrderId, co.OrderNumber, co.Status, ct);
+            }
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("reservations-expired", null, ct);
+        }
 
         return releasedCount;
     }

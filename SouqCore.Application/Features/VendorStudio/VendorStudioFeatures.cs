@@ -179,6 +179,13 @@ internal sealed class UpdateProductStockHandler(
         var store = await stores.GetByIdAsync(vendorStoreId, ct)
             ?? throw new NotFoundAppException("VENDOR_NOT_FOUND", "Vendor store not found.");
 
+        if (store.Status != VendorStatus.Approved)
+        {
+            throw new Domain.Common.DomainRuleViolationException(
+                "VENDOR_NOT_APPROVED",
+                $"Vendor store '{store.NameEn}' is currently '{store.Status}' and cannot modify products.");
+        }
+
         var product = await products.GetByIdAsync(command.ProductId, ct)
             ?? throw new NotFoundAppException("PRODUCT_NOT_FOUND", "Product not found.");
 
@@ -378,6 +385,7 @@ internal sealed class AdvanceVendorOrderStatusHandler(
             ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Vendor sub-order not found.");
 
         var now = clock.UtcNow;
+        var previousMasterStatus = order.Status;
         var subOrder = order.AdvanceVendorOrderStatus(
             command.VendorOrderId,
             vendorStoreId,
@@ -429,6 +437,16 @@ internal sealed class AdvanceVendorOrderStatusHandler(
             subOrder.Status,
             ct);
 
+        if (order.Status != previousMasterStatus)
+        {
+            await realtimeNotifier.NotifyMasterOrderUpdatedAsync(
+                order.CustomerId,
+                order.Id,
+                order.OrderNumber,
+                order.Status,
+                ct);
+        }
+
         if (customerNote is not null)
         {
             await realtimeNotifier.NotifyUserNotificationAsync(order.CustomerId, customerNote.Id, customerNote.TitleEn, customerNote.TitleAr, ct);
@@ -479,6 +497,13 @@ internal sealed class UpdateProductDetailsHandler(
         var vendorStoreId = currentUser.RequireVendorStoreId();
         var store = await stores.GetByIdAsync(vendorStoreId, ct)
             ?? throw new NotFoundAppException("VENDOR_NOT_FOUND", "Vendor store not found.");
+
+        if (store.Status != VendorStatus.Approved)
+        {
+            throw new Domain.Common.DomainRuleViolationException(
+                "VENDOR_NOT_APPROVED",
+                $"Vendor store '{store.NameEn}' is currently '{store.Status}' and cannot modify products.");
+        }
 
         var product = await products.GetByIdAsync(command.ProductId, ct)
             ?? throw new NotFoundAppException("PRODUCT_NOT_FOUND", "Product not found.");

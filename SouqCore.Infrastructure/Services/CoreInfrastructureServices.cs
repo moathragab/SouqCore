@@ -318,11 +318,21 @@ internal sealed class CloudinaryMediaStorageService(IConfiguration configuration
 {
     public async Task<string> UploadProductImageAsync(Stream content, string fileName, string contentType, CancellationToken ct)
     {
+        const int maxBytes = 5 * 1024 * 1024;
         using var buffer = new MemoryStream();
-        await content.CopyToAsync(buffer, ct);
-        var bytes = buffer.ToArray();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await content.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+            {
+                throw new Domain.Common.DomainRuleViolationException("IMAGE_SIZE_INVALID", "Product image must be between 1 byte and 5 MB.");
+            }
+            buffer.Write(chunk, 0, read);
+        }
 
-        if (bytes.Length == 0 || bytes.Length > 5 * 1024 * 1024)
+        var bytes = buffer.ToArray();
+        if (bytes.Length == 0)
         {
             throw new Domain.Common.DomainRuleViolationException("IMAGE_SIZE_INVALID", "Product image must be between 1 byte and 5 MB.");
         }

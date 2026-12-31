@@ -151,9 +151,40 @@ flutter build apk --debug
 
 ---
 
-## 6. Production Deployment Hardening
+## 6. Production & Cloud Deployment Guide
 
-- **`appsettings.Production.json`** keeps portfolio demo seeding & 1-click showcase accounts enabled by default (`Seed:EnableDemoData = true`) so evaluators can test Customer, Admin, and Vendor portals seamlessly on Web and Mobile; set `Seed__EnableDemoData=false` via environment variables for a commercial non-demo launch.
-- **Startup Secret Guard**: Production startup blocks weak or placeholder `Jwt:SigningKey` values (`< 32` characters).
-- **Proxy & Cookie Security**: `X-Forwarded-For` headers are trusted only when `ReverseProxy:TrustForwardedHeaders=true` (`ForwardLimit = 1`), and refresh token cookies support `Auth:RequireSecureCookies` and `Auth:CookieSameSite`.
-- **Container Probes**: Use `/health/live` for container liveness and `/health/ready` for PostgreSQL + Redis readiness checks.
+### 1. Local Production Container (`docker-compose.prod.yml`)
+```powershell
+cp .env.example .env
+# Set strong POSTGRES_PASSWORD and JWT_SIGNING_KEY (>= 32 chars) in .env
+docker compose -f docker-compose.prod.yml up -d --build
+```
+The multi-stage [`Dockerfile`](Dockerfile) builds the Angular 22 production SPA (`wwwroot`), compiles `.NET 10`, runs as non-root user `app`, binds `PORT` automatically (`8080` default), and checks `/health/live`.
+
+### 2. Cloud Deployment (Railway / Render + Supabase + Upstash + Cloudflare)
+1. **Backend + Angular Web SPA (`Dockerfile` on Railway / Render):**
+   - Connect your GitHub repository and deploy from root [`Dockerfile`](Dockerfile).
+   - Configure **Healthcheck Path:** `/health/live` (and verify `/health/ready` after deploy).
+   - Required production variables:
+     - `ASPNETCORE_ENVIRONMENT=Production`
+     - `DATABASE_URL=postgresql://...` *(Supabase Session Pooler URI; URL-encode special password characters like `@` as `%40`)*
+     - `REDIS_URL=rediss://default:...@...` *(Upstash Redis TLS URI; optional, falls back to in-memory locks/cache if omitted)*
+     - `Jwt__SigningKey=<strong-random-secret-32+-chars>`
+     - `Cors__AllowedOrigins=https://<your-mobile-web-domain>` *(supports comma-separated URLs or `__0`)*
+     - `Auth__RequireSecureCookies=true` · `Auth__CookieSameSite=Lax` *(use `None` only if Web SPA is hosted cross-origin)*
+     - `ReverseProxy__TrustForwardedHeaders=true` · `HttpsRedirection__Enabled=false`
+     - `Seed__EnableDemoData=true` *(keeps showcase demo accounts active; set `false` for blank commercial launch)*
+     - Optional integrations: `Paymob__PublicKey`, `Paymob__SecretKey`, `Paymob__HmacSecret`, `Paymob__CardIntegrationId`, `Google__ClientId`, `Google__AndroidClientId`, `Cloudinary__Url`.
+2. **Flutter Mobile Web (`souqcore_mobile` on Cloudflare Workers / Pages):**
+   ```powershell
+   cd souqcore_mobile
+   flutter build web --release --tree-shake-icons --dart-define=SOUQCORE_API_URL=https://<your-api-domain>
+   ```
+   Upload `souqcore_mobile/build/web` via Cloudflare Workers/Pages (Direct Upload / Wrangler), then add the deployed origin to `Cors__AllowedOrigins` on the backend and to Google Cloud OAuth Authorized JavaScript Origins.
+3. **Android APK (`souqcore_mobile`):**
+   ```powershell
+   cd souqcore_mobile
+   flutter build apk --release --dart-define=SOUQCORE_API_URL=https://<your-api-domain>
+   ```
+
+> **Startup & Security Guards:** Production startup blocks weak or placeholder `Jwt:SigningKey` values (`< 32` characters), enforces immediate JWT invalidation on deactivated accounts, trusts `X-Forwarded-For` only when `ReverseProxy:TrustForwardedHeaders=true` (`ForwardLimit = 1`), and keeps `/scalar` and `/hangfire` disabled outside `Development`.

@@ -33,7 +33,7 @@ class PaymobConfirmResult {
     this.latePaymentRefundTriggered = false,
   });
 
-  bool get succeeded => eventType.contains('succeeded') || alreadyProcessed;
+  bool get succeeded => eventType.contains('succeeded') && !latePaymentRefundTriggered;
 
   factory PaymobConfirmResult.fromJson(Map<String, dynamic> j) => PaymobConfirmResult(
         eventId: j['eventId']?.toString() ?? '',
@@ -69,10 +69,12 @@ class NotificationsPage {
 
 class SouqCoreApiClient {
   static const _envBaseUrl = String.fromEnvironment('SOUQCORE_API_URL');
+  static bool get hasCompiledApiUrl => _envBaseUrl.isNotEmpty;
 
   final http.Client _http;
   final TokenStorage _tokenStorage;
   VoidCallback? onAuthExpired;
+  VoidCallback? onTokensRefreshed;
 
   String _baseUrl;
   bool _resolvedBaseUrl;
@@ -297,6 +299,7 @@ class SouqCoreApiClient {
           final session = AuthSession.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
           if (session.accessToken.isNotEmpty) {
             await setTokens(session.accessToken, session.refreshToken);
+            onTokensRefreshed?.call();
             return true;
           }
         }

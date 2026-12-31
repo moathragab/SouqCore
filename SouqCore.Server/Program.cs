@@ -26,6 +26,16 @@ using SouqCore.Server.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Honor cloud platform PORT (Render, Railway, Fly, Cloud Run) when ASPNETCORE_URLS is not explicitly set
+var configuredUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
+var rawPort = Environment.GetEnvironmentVariable("PORT");
+if (string.IsNullOrWhiteSpace(configuredUrls) &&
+    int.TryParse(rawPort, out var boundPort) &&
+    boundPort is > 0 and <= 65535)
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{boundPort}");
+}
+
 builder.Host.UseSerilog((context, services, configuration) =>
 {
     configuration
@@ -83,8 +93,7 @@ builder.Services
         options.SubstituteApiVersionInUrl = true;
     });
 
-var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? ["https://localhost:4200", "http://localhost:4200", "http://127.0.0.1:4300", "http://localhost:4300"];
+var allowedOrigins = CorsOriginHelpers.ResolveAllowedOrigins(builder.Configuration);
 
 builder.Services.AddCors(options =>
 {
@@ -92,9 +101,10 @@ builder.Services.AddCors(options =>
         policy
             .SetIsOriginAllowed(origin =>
             {
-                if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                var normalizedOrigin = origin.Trim().TrimEnd('/');
+                if (allowedOrigins.Contains(normalizedOrigin, StringComparer.OrdinalIgnoreCase))
                     return true;
-                if (builder.Environment.IsDevelopment() && Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                if (builder.Environment.IsDevelopment() && Uri.TryCreate(normalizedOrigin, UriKind.Absolute, out var uri))
                 {
                     if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                         || uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
@@ -357,7 +367,8 @@ else if (!app.Environment.IsEnvironment("Testing"))
     app.UseHsts();
 }
 
-if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
+if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing") &&
+    app.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 {
     app.UseHttpsRedirection();
 }
@@ -437,6 +448,20 @@ app.MapGet("/api/health", async (IInfrastructureHealthReader healthReader, Cance
 
 app.MapControllers();
 app.MapHub<SouqCoreHub>(SouqCoreHub.HubPath);
+app.Map("/api/{**slug}", (HttpContext ctx) =>
+{
+    var problem = new ProblemDetails
+    {
+        Status = StatusCodes.Status404NotFound,
+        Title = "Endpoint Not Found",
+        Detail = $"No API endpoint matches '{ctx.Request.Path}'.",
+        Type = "https://souqcore.dev/errors/endpoint-not-found",
+        Instance = ctx.Request.Path
+    };
+    problem.Extensions["code"] = "ENDPOINT_NOT_FOUND";
+    problem.Extensions["traceId"] = Activity.Current?.Id ?? ctx.TraceIdentifier;
+    return Results.Json(problem, statusCode: StatusCodes.Status404NotFound);
+}).AllowAnonymous();
 app.MapFallbackToFile("/index.html");
 
 app.Run();

@@ -4,9 +4,13 @@
       <h1 class="serif-accent">{{ i18n.t().authTitle }}</h1>
       <p class="sc-muted-text">{{ i18n.t().authSubtitle }}</p>
 
-      @if (config.config().registrationOpen === false) {
+      @if (tab() === 'login' && (config.config().registrationOpen === false || config.config().maintenanceModeEnabled)) {
         <div class="sc-alert sc-alert-warning" style="margin-bottom: 12px;">
-          {{ i18n.pick('New customer & studio registrations are temporarily paused by system administration.', 'تسجيل الحسابات والمتاجر الجديدة متوقف مؤقتاً من إدارة النظام.') }}
+          {{
+            config.config().maintenanceModeEnabled
+              ? i18n.pick('Maintenance mode active — new account & studio registrations are temporarily paused.', 'وضع الصيانة نشط — تسجيل الحسابات والمتاجر الجديدة متوقف مؤقتاً.')
+              : i18n.pick('New customer & studio registrations are temporarily paused by system administration.', 'تسجيل الحسابات والمتاجر الجديدة متوقف مؤقتاً من إدارة النظام.')
+          }}
         </div>
       }
 
@@ -43,8 +47,14 @@
       }
 
       @if (tab() === 'registerCustomer') {
-        @if (config.config().registrationOpen === false) {
-          <div class="sc-alert sc-alert-warning">{{ i18n.pick('New customer registration is temporarily paused by system administration.', 'تسجيل الحسابات الجديدة متوقف مؤقتاً من إدارة النظام.') }}</div>
+        @if (config.config().registrationOpen === false || config.config().maintenanceModeEnabled) {
+          <div class="sc-alert sc-alert-warning">
+            {{
+              config.config().maintenanceModeEnabled
+                ? i18n.pick('New customer registration is temporarily paused during scheduled maintenance.', 'تسجيل العملاء الجدد متوقف مؤقتاً أثناء الصيانة المجدولة.')
+                : i18n.pick('New customer registration is temporarily paused by system administration.', 'تسجيل الحسابات الجديدة متوقف مؤقتاً من إدارة النظام.')
+            }}
+          </div>
         } @else {
           <form class="sc-form" (ngSubmit)="submitRegisterCustomer()">
             <label class="sc-field">
@@ -67,8 +77,14 @@
       }
 
       @if (tab() === 'registerVendor') {
-        @if (config.config().registrationOpen === false) {
-          <div class="sc-alert sc-alert-warning">{{ i18n.pick('New studio applications are temporarily paused by system administration.', 'استقبال طلبات المتاجر الجديدة متوقف مؤقتاً من إدارة النظام.') }}</div>
+        @if (config.config().registrationOpen === false || config.config().maintenanceModeEnabled) {
+          <div class="sc-alert sc-alert-warning">
+            {{
+              config.config().maintenanceModeEnabled
+                ? i18n.pick('New studio applications are temporarily paused during scheduled maintenance.', 'استقبال طلبات المتاجر الجديدة متوقف مؤقتاً أثناء الصيانة المجدولة.')
+                : i18n.pick('New studio applications are temporarily paused by system administration.', 'استقبال طلبات المتاجر الجديدة متوقف مؤقتاً من إدارة النظام.')
+            }}
+          </div>
         } @else {
           <form class="sc-form" (ngSubmit)="submitRegisterVendor()">
           <div class="sc-two-col">
@@ -118,7 +134,7 @@
         }
       }
 
-      @if (config.config().googleClientId && (tab() === 'login' || config.config().registrationOpen !== false)) {
+      @if (config.config().googleClientId && (tab() === 'login' || (config.config().registrationOpen !== false && !config.config().maintenanceModeEnabled))) {
         <div class="sc-divider"><span>{{ i18n.t().orContinueWith }}</span></div>
         <div #googleBtnHost class="sc-google-btn-host"></div>
       }

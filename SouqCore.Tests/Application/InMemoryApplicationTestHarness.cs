@@ -137,6 +137,7 @@ internal sealed class FakeDistributedLockService : IDistributedLockService
 
 internal sealed class FakeStripeGateway : IStripeGateway
 {
+    public bool IsLiveMode => true;
     public int PaymentIntentCallCount { get; private set; }
     public int RefundCallCount { get; private set; }
     public bool FailNextCreatePaymentIntent { get; set; }

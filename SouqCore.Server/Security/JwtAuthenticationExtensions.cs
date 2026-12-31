@@ -1,6 +1,8 @@
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using SouqCore.Application.Abstractions;
 using SouqCore.Domain.Enums;
 using SouqCore.Server.Realtime;
 
@@ -61,6 +63,26 @@ internal static class JwtAuthenticationExtensions
                             context.Token = accessToken;
                         }
                         return Task.CompletedTask;
+                    },
+                    OnTokenValidated = async context =>
+                    {
+                        var rawId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                            ?? context.Principal?.FindFirstValue("sub");
+                        if (!Guid.TryParse(rawId, out var userId))
+                        {
+                            context.Fail("Invalid user identifier claim.");
+                            return;
+                        }
+
+                        var users = context.HttpContext.RequestServices.GetService<IUserRepository>();
+                        if (users is not null)
+                        {
+                            var dbUser = await users.GetByIdAsync(userId, context.HttpContext.RequestAborted);
+                            if (dbUser is null || !dbUser.IsActive)
+                            {
+                                context.Fail("Account is inactive.");
+                            }
+                        }
                     }
                 };
             });
