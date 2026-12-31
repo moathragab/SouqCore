@@ -76,17 +76,21 @@ export class VendorStudioPage implements OnInit {
 
   stockDrafts: Record<string, number> = {};
   trackingDrafts: Record<string, string> = {};
+  refundNoteDrafts: Record<string, string> = {};
   private settingsHydrated = false;
   private lastSeenVo = this.realtime.lastVendorOrderEvent();
   private lastSeenLs = this.realtime.lastLowStockEvent();
+  private lastSeenCfg = this.realtime.publicConfigPulse();
 
   constructor() {
     effect(() => {
       const vo = this.realtime.lastVendorOrderEvent();
       const ls = this.realtime.lastLowStockEvent();
-      if (vo !== this.lastSeenVo || ls !== this.lastSeenLs) {
+      const cfg = this.realtime.publicConfigPulse();
+      if (vo !== this.lastSeenVo || ls !== this.lastSeenLs || cfg !== this.lastSeenCfg) {
         this.lastSeenVo = vo;
         this.lastSeenLs = ls;
+        this.lastSeenCfg = cfg;
         this.loadDashboard(false);
       }
     });
@@ -239,6 +243,24 @@ export class VendorStudioPage implements OnInit {
     this.vendor.advanceOrderStatus(vendorOrderId, status, tracking).subscribe({
       next: () => {
         this.toast.show(this.i18n.statusLabel(status), 'success');
+        this.loadDashboard(false);
+      },
+      error: (err) => this.toast.show(this.i18n.t().vendorOrdersQueue, 'error', this.i18n.resolveError(err))
+    });
+  }
+
+  reviewRefund(vendorOrderId: string, approve: boolean): void {
+    const note = this.refundNoteDrafts[vendorOrderId] ?? null;
+    this.vendor.reviewOrderRefund(vendorOrderId, approve, note).subscribe({
+      next: () => {
+        delete this.refundNoteDrafts[vendorOrderId];
+        this.toast.show(
+          this.i18n.t().vendorOrdersQueue,
+          approve ? 'success' : 'info',
+          approve
+            ? this.i18n.pick('Refund approved and settled.', 'تمت الموافقة على الاسترداد وتنفيذه.')
+            : this.i18n.pick('Refund request declined.', 'تم رفض طلب الاسترداد.')
+        );
         this.loadDashboard(false);
       },
       error: (err) => this.toast.show(this.i18n.t().vendorOrdersQueue, 'error', this.i18n.resolveError(err))

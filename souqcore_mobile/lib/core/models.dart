@@ -525,6 +525,11 @@ class VendorOrderDto {
   final String? trackingCode;
   final DateTime? updatedAtUtc;
   final List<OrderItemDto> items;
+  final String refundRequestStatus;
+  final String? refundReason;
+  final String? refundReviewNote;
+  final DateTime? refundRequestedAtUtc;
+  final DateTime? refundReviewedAtUtc;
 
   const VendorOrderDto({
     required this.id,
@@ -539,6 +544,11 @@ class VendorOrderDto {
     this.trackingCode,
     this.updatedAtUtc,
     this.items = const [],
+    this.refundRequestStatus = 'None',
+    this.refundReason,
+    this.refundReviewNote,
+    this.refundRequestedAtUtc,
+    this.refundReviewedAtUtc,
   });
 
   factory VendorOrderDto.fromJson(Map<String, dynamic> j) => VendorOrderDto(
@@ -557,6 +567,11 @@ class VendorOrderDto {
                 ?.map((e) => OrderItemDto.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const [],
+        refundRequestStatus: j['refundRequestStatus']?.toString() ?? 'None',
+        refundReason: j['refundReason']?.toString(),
+        refundReviewNote: j['refundReviewNote']?.toString(),
+        refundRequestedAtUtc: DateTime.tryParse(j['refundRequestedAtUtc']?.toString() ?? ''),
+        refundReviewedAtUtc: DateTime.tryParse(j['refundReviewedAtUtc']?.toString() ?? ''),
       );
 }
 

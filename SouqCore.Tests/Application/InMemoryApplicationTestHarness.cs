@@ -202,6 +202,30 @@ internal sealed class FakeRealtimeNotifier : IRealtimeNotifier
         Notifications.Add($"UserNotification:{userId}:{titleEn}");
         return Task.CompletedTask;
     }
+
+    public Task NotifyPublicConfigUpdatedAsync(string source, CancellationToken ct)
+    {
+        Notifications.Add($"PublicConfigUpdated:{source}");
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyCatalogUpdatedAsync(string scope, Guid? entityId, CancellationToken ct)
+    {
+        Notifications.Add($"CatalogUpdated:{scope}:{entityId}");
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyProductReviewsUpdatedAsync(Guid productId, CancellationToken ct)
+    {
+        Notifications.Add($"ProductReviewsUpdated:{productId}");
+        return Task.CompletedTask;
+    }
+
+    public Task NotifySystemAnnouncementAsync(string titleEn, string titleAr, string messageEn, string messageAr, string severity, CancellationToken ct)
+    {
+        Notifications.Add($"SystemAnnouncement:{severity}:{titleEn}");
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class InMemoryStore :

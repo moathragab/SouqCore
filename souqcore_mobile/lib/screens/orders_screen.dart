@@ -125,10 +125,81 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> _refundSubOrder(VendorOrderDto sub) async {
+    final t = widget.state.t;
+    final needsApproval = sub.status == 'Shipped' || sub.status == 'Delivered';
+    String? reason;
+
+    if (needsApproval) {
+      final ctrl = TextEditingController();
+      final submitted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: widget.state.isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: AlertDialog(
+            title: Text(t.pick('Request Refund Approval', 'طلب موافقة على الاسترداد')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.pick(
+                    'This sub-order has already been shipped/prepared. Submitting this request sends it to the vendor and platform admin for approval.',
+                    'تم تجهيز أو شحن هذا الطلب بالفعل. سيُرسل طلبك للتاجر والإدارة للموافقة قبل إتمام الاسترداد.',
+                  ),
+                  style: const TextStyle(fontSize: 13, color: SouqColors.inkSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: t.pick('Reason (optional)', 'سبب الاسترداد (اختياري)'),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(t.pick('Cancel', 'إلغاء')),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(t.pick('Submit Request', 'إرسال الطلب')),
+              ),
+            ],
+          ),
+        ),
+      );
+      reason = ctrl.text.trim();
+      ctrl.dispose();
+      if (submitted != true || !mounted) return;
+    }
+
     setState(() => _busyId = sub.id);
     try {
-      await widget.state.api.refundVendorOrder(sub.id);
+      final updated = await widget.state.api.refundVendorOrder(sub.id, reason: reason);
+      await widget.state.refreshNotifications();
       await _loadOrders();
+      if (!mounted) return;
+      VendorOrderDto? matched;
+      for (final v in updated.vendorOrders) {
+        if (v.id == sub.id) {
+          matched = v;
+          break;
+        }
+      }
+      final pending = matched?.refundRequestStatus == 'PendingApproval';
+      showSouqToast(
+        context,
+        pending
+            ? t.pick(
+                'Refund request submitted for vendor/admin approval.',
+                'تم إرسال طلب الاسترداد بانتظار موافقة التاجر أو الإدارة.',
+              )
+            : t.pick('Refund processed immediately.', 'تم تنفيذ الاسترداد المالي فوراً.'),
+        tone: pending ? SouqToastTone.info : SouqToastTone.success,
+      );
     } on ApiException catch (e) {
       if (!mounted) return;
       showSouqToast(
@@ -551,17 +622,46 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                       ),
                                     ),
                                   ),
-                                  if (sub.status == 'Paid' ||
-                                      sub.status == 'Processing' ||
-                                      sub.status == 'Shipped' ||
-                                      sub.status == 'Delivered') ...[
+                                  if (sub.refundRequestStatus == 'PendingApproval') ...[
+                                    const SizedBox(height: 6),
+                                    SouqBadge(
+                                      label: t.pick('Refund Pending Approval', 'الاسترداد بانتظار الموافقة'),
+                                      tone: SouqBadgeTone.warning,
+                                    ),
+                                  ] else if (sub.refundRequestStatus == 'Rejected') ...[
+                                    const SizedBox(height: 6),
+                                    SouqBadge(
+                                      label: t.pick('Refund Declined', 'تم رفض طلب الاسترداد'),
+                                      tone: SouqBadgeTone.danger,
+                                    ),
+                                  ],
+                                  if ((sub.refundReason != null && sub.refundReason!.isNotEmpty) ||
+                                      (sub.refundReviewNote != null && sub.refundReviewNote!.isNotEmpty)) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      [
+                                        if (sub.refundReason != null && sub.refundReason!.isNotEmpty)
+                                          '${t.pick('Reason', 'السبب')}: ${sub.refundReason}',
+                                        if (sub.refundReviewNote != null && sub.refundReviewNote!.isNotEmpty)
+                                          '${t.pick('Note', 'ملاحظة')}: ${sub.refundReviewNote}',
+                                      ].join(' · '),
+                                      style: const TextStyle(fontSize: 12, color: SouqColors.inkMuted),
+                                    ),
+                                  ],
+                                  if ((sub.status == 'Paid' ||
+                                          sub.status == 'Processing' ||
+                                          sub.status == 'Shipped' ||
+                                          sub.status == 'Delivered') &&
+                                      sub.refundRequestStatus != 'PendingApproval') ...[
                                     const SizedBox(height: 6),
                                     Align(
                                       alignment: AlignmentDirectional.centerEnd,
                                       child: TextButton(
                                         onPressed: _busyId == sub.id ? null : () => _refundSubOrder(sub),
                                         child: Text(
-                                          t.pick('Request Refund', 'طلب استرداد'),
+                                          (sub.status == 'Shipped' || sub.status == 'Delivered')
+                                              ? t.pick('Request Refund (Approval)', 'طلب استرداد بموافقة')
+                                              : t.pick('Instant Refund', 'استرداد فوري'),
                                           style: const TextStyle(color: SouqColors.statusDanger),
                                         ),
                                       ),

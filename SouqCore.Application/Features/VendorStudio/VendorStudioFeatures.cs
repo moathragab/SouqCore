@@ -69,7 +69,8 @@ internal sealed class CreateProductHandler(
     IInventoryRepository inventories,
     IUnitOfWork unitOfWork,
     IClock clock,
-    IPlatformSettingRepository? settings = null) : ICommandHandler<CreateProductCommand, ProductDetailDto>
+    IPlatformSettingRepository? settings = null,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<CreateProductCommand, ProductDetailDto>
 {
     public async Task<ProductDetailDto> HandleAsync(CreateProductCommand command, CancellationToken ct)
     {
@@ -115,6 +116,11 @@ internal sealed class CreateProductHandler(
             await unitOfWork.SaveChangesAsync(token);
             return true;
         }, ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("product-created", product.Id, ct);
+        }
 
         return new ProductDetailDto(
             product.Id,
@@ -208,6 +214,8 @@ internal sealed class UpdateProductStockHandler(
             await realtimeNotifier.NotifyLowStockAsync(store.Id, product.Id, product.Sku.Value, inv.AvailableQuantity, ct);
         }
 
+        await realtimeNotifier.NotifyCatalogUpdatedAsync("product-stock", product.Id, ct);
+
         return new ProductDetailDto(
             product.Id,
             store.Id,
@@ -293,27 +301,7 @@ internal sealed class GetVendorDashboardHandler(
             .ToList();
 
         var subOrders = (await orders.ListSubOrdersByVendorAsync(vendorStoreId, ct))
-            .Select(v => new VendorOrderDto(
-                v.Id,
-                v.SubOrderNumber,
-                v.VendorStoreId,
-                store.NameEn,
-                store.NameAr,
-                v.Status,
-                v.SubtotalAmount.Amount,
-                v.PlatformFeeAmount.Amount,
-                v.VendorNetAmount.Amount,
-                v.SubtotalAmount.Currency,
-                v.TrackingCode,
-                v.UpdatedAtUtc,
-                v.Items.Select(i => new OrderItemDto(
-                    i.ProductId,
-                    i.SkuSnapshot,
-                    i.ProductNameEnSnapshot,
-                    i.ProductNameArSnapshot,
-                    i.Quantity,
-                    i.UnitPrice.Amount,
-                    i.LineTotal.Amount)).ToList()))
+            .Select(v => OrderMapper.MapSubOrder(v, store))
             .ToList();
 
         var entries = await ledger.ListByVendorAsync(vendorStoreId, ct);
@@ -447,27 +435,7 @@ internal sealed class AdvanceVendorOrderStatusHandler(
         }
 
         var store = await stores.GetByIdAsync(vendorStoreId, ct);
-        return new VendorOrderDto(
-            subOrder.Id,
-            subOrder.SubOrderNumber,
-            subOrder.VendorStoreId,
-            store?.NameEn ?? "Vendor",
-            store?.NameAr ?? "متجر",
-            subOrder.Status,
-            subOrder.SubtotalAmount.Amount,
-            subOrder.PlatformFeeAmount.Amount,
-            subOrder.VendorNetAmount.Amount,
-            subOrder.SubtotalAmount.Currency,
-            subOrder.TrackingCode,
-            subOrder.UpdatedAtUtc,
-            subOrder.Items.Select(i => new OrderItemDto(
-                i.ProductId,
-                i.SkuSnapshot,
-                i.ProductNameEnSnapshot,
-                i.ProductNameArSnapshot,
-                i.Quantity,
-                i.UnitPrice.Amount,
-                i.LineTotal.Amount)).ToList());
+        return OrderMapper.MapSubOrder(subOrder, store);
     }
 }
 
@@ -503,7 +471,8 @@ internal sealed class UpdateProductDetailsHandler(
     IProductRepository products,
     IInventoryRepository inventories,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<UpdateProductDetailsCommand, ProductDetailDto>
+    IClock clock,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<UpdateProductDetailsCommand, ProductDetailDto>
 {
     public async Task<ProductDetailDto> HandleAsync(UpdateProductDetailsCommand command, CancellationToken ct)
     {
@@ -530,6 +499,11 @@ internal sealed class UpdateProductDetailsHandler(
         else product.Deactivate(now);
 
         await unitOfWork.SaveChangesAsync(ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("product-details", product.Id, ct);
+        }
 
         var inv = await inventories.GetByProductIdAsync(product.Id, ct);
         return new ProductDetailDto(
@@ -592,7 +566,8 @@ public sealed class UpdateVendorSettingsValidator : AbstractValidator<UpdateVend
 internal sealed class UpdateVendorSettingsHandler(
     ICurrentUserService currentUser,
     IVendorStoreRepository stores,
-    IUnitOfWork unitOfWork) : ICommandHandler<UpdateVendorSettingsCommand, VendorSummaryDto>
+    IUnitOfWork unitOfWork,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<UpdateVendorSettingsCommand, VendorSummaryDto>
 {
     public async Task<VendorSummaryDto> HandleAsync(UpdateVendorSettingsCommand command, CancellationToken ct)
     {
@@ -614,6 +589,11 @@ internal sealed class UpdateVendorSettingsHandler(
             command.IsAcceptingOrders);
 
         await unitOfWork.SaveChangesAsync(ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("vendor-settings", store.Id, ct);
+        }
 
         return new VendorSummaryDto(
             store.Id,

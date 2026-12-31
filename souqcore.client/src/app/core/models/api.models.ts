@@ -2,6 +2,7 @@ export type UserRole = 'Customer' | 'Vendor' | 'Admin';
 export type VendorStatus = 'Pending' | 'Approved' | 'Suspended';
 export type MasterOrderStatus = 'Pending' | 'Reserved' | 'Paid' | 'Completed' | 'Cancelled' | 'Refunded';
 export type VendorOrderStatus = 'Reserved' | 'Paid' | 'Processing' | 'Shipped' | 'Delivered' | 'Cancelled' | 'Refunded';
+export type RefundRequestStatus = 'None' | 'PendingApproval' | 'Approved' | 'Rejected';
 export type LedgerEntryType = 'SaleCredit' | 'PlatformFee' | 'RefundReversal' | 'PlatformFeeReversal';
 export type NotificationCategory = 'Order' | 'Payment' | 'Inventory' | 'Governance' | 'Account' | 'Promotion';
 export type CouponDiscountType = 'Percentage' | 'FixedUsd';
@@ -261,6 +262,11 @@ export interface VendorOrderDto {
   trackingCode: string | null;
   updatedAtUtc: string;
   items: OrderItemDto[];
+  refundRequestStatus?: RefundRequestStatus;
+  refundReason?: string | null;
+  refundReviewNote?: string | null;
+  refundRequestedAtUtc?: string | null;
+  refundReviewedAtUtc?: string | null;
 }
 
 export interface MasterOrderDto {

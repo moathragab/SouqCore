@@ -7,6 +7,18 @@ import 'i18n.dart';
 import 'models.dart';
 import 'realtime_client.dart';
 
+class LiveToastMessage {
+  final String message;
+  final String tone; // 'info' | 'success' | 'warning'
+  final int nonce;
+
+  const LiveToastMessage({
+    required this.message,
+    this.tone = 'info',
+    required this.nonce,
+  });
+}
+
 class SouqAppState extends ChangeNotifier {
   static const _langPrefKey = 'souqcore_lang';
   static const _apiUrlPrefKey = 'souqcore_api_base_url';
@@ -33,6 +45,9 @@ class SouqAppState extends ChangeNotifier {
   int vendorRefreshNonce = 0;
   int adminRefreshNonce = 0;
   int catalogRefreshNonce = 0;
+  int reviewRefreshNonce = 0;
+  int _toastSeq = 0;
+  LiveToastMessage? pendingLiveToast;
   String? liveBannerMessage;
 
   final VoidCallback? _externalOnAuthExpired;
@@ -52,6 +67,9 @@ class SouqAppState extends ChangeNotifier {
         onEvent: _handleRealtimeEvent,
         onConnectionChanged: (connected) {
           isRealtimeConnected = connected;
+          if (connected) {
+            unawaited(refreshPublicConfig());
+          }
           notifyListeners();
         },
       );
@@ -68,8 +86,22 @@ class SouqAppState extends ChangeNotifier {
     notifications = const [];
     unreadNotifications = 0;
     isRealtimeConnected = false;
+    _realtime?.start();
     notifyListeners();
     _externalOnAuthExpired?.call();
+  }
+
+  void consumeLiveToast() {
+    pendingLiveToast = null;
+  }
+
+  void _pushLiveToast(String message, {String tone = 'info'}) {
+    if (message.trim().isEmpty) return;
+    pendingLiveToast = LiveToastMessage(
+      message: message,
+      tone: tone,
+      nonce: ++_toastSeq,
+    );
   }
 
   void bumpOrderRefresh() {
@@ -121,11 +153,16 @@ class SouqAppState extends ChangeNotifier {
           user = null;
         }
       }
+      if (!_realtimeStarted()) {
+        _realtime?.start();
+      }
     } finally {
       isBootstrapping = false;
       notifyListeners();
     }
   }
+
+  bool _realtimeStarted() => isAuthenticated && isCustomer;
 
   Future<void> updateServerBaseUrl(String rawUrl) async {
     final trimmed = rawUrl.trim();
@@ -183,6 +220,7 @@ class SouqAppState extends ChangeNotifier {
 
   Future<void> _afterSignIn() async {
     if (user == null) return;
+    _realtime?.stop();
     _realtime?.start();
 
     final futures = <Future<void>>[refreshNotifications()];
@@ -193,9 +231,42 @@ class SouqAppState extends ChangeNotifier {
     await Future.wait(futures);
   }
 
-  Future<void> refreshPublicConfig() async {
+  Future<void> refreshPublicConfig({bool announceChanges = false}) async {
     try {
-      config = await api.fetchPublicConfig();
+      final prev = config;
+      final next = await api.fetchPublicConfig();
+      config = next;
+      if (announceChanges) {
+        if (next.maintenanceModeEnabled != prev.maintenanceModeEnabled) {
+          _pushLiveToast(
+            next.maintenanceModeEnabled
+                ? t.pick(
+                    'Maintenance mode active — ordering is paused.',
+                    'تم تفعيل وضع الصيانة — الطلبات متوقفة مؤقتاً.',
+                  )
+                : t.pick(
+                    'Maintenance mode ended — store is live.',
+                    'تم إنهاء وضع الصيانة — المتجر متاح الآن.',
+                  ),
+            tone: next.maintenanceModeEnabled ? 'warning' : 'success',
+          );
+        } else if (next.registrationOpen != prev.registrationOpen) {
+          _pushLiveToast(
+            next.registrationOpen
+                ? t.pick('New registrations are open again.', 'تم إعادة فتح تسجيل الحسابات الجديدة.')
+                : t.pick('New registrations are temporarily paused.', 'تم إيقاف تسجيل الحسابات الجديدة مؤقتاً.'),
+            tone: next.registrationOpen ? 'info' : 'warning',
+          );
+        } else if (next.paymobEnabled != prev.paymobEnabled ||
+            next.reviewsEnabled != prev.reviewsEnabled ||
+            next.promoCodesEnabled != prev.promoCodesEnabled ||
+            next.enabledPaymentProviders.join(',') != prev.enabledPaymentProviders.join(',')) {
+          _pushLiveToast(
+            t.pick('Store settings updated live.', 'تم تحديث إعدادات المنصة فوراً.'),
+            tone: 'info',
+          );
+        }
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -347,27 +418,33 @@ class SouqAppState extends ChangeNotifier {
     isRealtimeConnected = false;
     activeTabIndex = 0;
     liveBannerMessage = null;
+    _realtime?.start();
     notifyListeners();
   }
 
   void _handleRealtimeEvent(String target, List<dynamic> args) {
+    final payload = args.isNotEmpty && args.first is Map ? args.first as Map : const {};
     switch (target) {
       case 'MasterOrderUpdated':
         orderRefreshNonce += 1;
         vendorRefreshNonce += 1;
         adminRefreshNonce += 1;
-        liveBannerMessage = t.pick(
+        final msg = t.pick(
           'Live update: Order status changed.',
           'تحديث مباشر: تم تحديث حالة الطلب.',
         );
+        liveBannerMessage = msg;
+        _pushLiveToast(msg, tone: 'success');
         notifyListeners();
       case 'VendorOrderUpdated':
         orderRefreshNonce += 1;
         vendorRefreshNonce += 1;
-        liveBannerMessage = t.pick(
+        final msg = t.pick(
           'Live update: Fulfillment status updated.',
           'تحديث مباشر: تم تحديث حالة التجهيز والشحن.',
         );
+        liveBannerMessage = msg;
+        _pushLiveToast(msg, tone: 'info');
         notifyListeners();
       case 'LowStockAlert':
         vendorRefreshNonce += 1;
@@ -378,7 +455,35 @@ class SouqAppState extends ChangeNotifier {
         );
         notifyListeners();
       case 'NotificationReceived':
+        final titleEn = payload['titleEn']?.toString() ?? '';
+        final titleAr = payload['titleAr']?.toString() ?? '';
+        final label = t.pick(titleEn, titleAr);
+        if (label.trim().isNotEmpty) {
+          _pushLiveToast(label, tone: 'info');
+          notifyListeners();
+        }
         unawaited(refreshNotifications());
+      case 'PublicConfigUpdated':
+        unawaited(refreshPublicConfig(announceChanges: true));
+      case 'CatalogUpdated':
+        catalogRefreshNonce += 1;
+        notifyListeners();
+      case 'ProductReviewsUpdated':
+        reviewRefreshNonce += 1;
+        notifyListeners();
+      case 'SystemAnnouncement':
+        if (!isAuthenticated) {
+          final titleEn = payload['titleEn']?.toString() ?? 'System Notice';
+          final titleAr = payload['titleAr']?.toString() ?? titleEn;
+          final msgEn = payload['messageEn']?.toString() ?? '';
+          final msgAr = payload['messageAr']?.toString() ?? msgEn;
+          final headline = t.pick(titleEn, titleAr);
+          final body = t.pick(msgEn, msgAr);
+          final combined = body.isNotEmpty ? '$headline · $body' : headline;
+          liveBannerMessage = combined;
+          _pushLiveToast(combined, tone: 'info');
+          notifyListeners();
+        }
     }
   }
 

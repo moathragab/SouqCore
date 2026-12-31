@@ -195,6 +195,15 @@ public sealed class SouqCoreDbContext(DbContextOptions<SouqCoreDbContext> option
             b.HasIndex(x => new { x.VendorStoreId, x.UpdatedAtUtc });
             b.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
             b.Property(x => x.TrackingCode).HasMaxLength(80);
+            b.Property(x => x.RefundRequestStatus)
+                .HasConversion<string>()
+                .HasMaxLength(32)
+                .HasDefaultValue(SouqCore.Domain.Enums.RefundRequestStatus.None)
+                .IsRequired();
+            b.Property(x => x.RefundReason).HasMaxLength(400);
+            b.Property(x => x.RefundReviewNote).HasMaxLength(400);
+            b.Property(x => x.RefundRequestedAtUtc);
+            b.Property(x => x.RefundReviewedAtUtc);
             b.ComplexProperty(x => x.SubtotalAmount, m =>
             {
                 m.Property(p => p.Amount).HasColumnName("subtotal_amount").HasPrecision(18, 2);

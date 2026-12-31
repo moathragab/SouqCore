@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -18,6 +18,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { CatalogService } from '../../core/services/catalog.service';
 import { ConfigService } from '../../core/services/config.service';
 import { OrdersService } from '../../core/services/orders.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
 
 @Component({
@@ -34,6 +35,7 @@ export class AdminConsolePage implements OnInit {
   private readonly catalog = inject(CatalogService);
   private readonly config = inject(ConfigService);
   private readonly ordersApi = inject(OrdersService);
+  private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
 
   readonly activeTab = signal<'overview' | 'users' | 'studios' | 'catalog' | 'orders' | 'coupons' | 'settings'>('overview');
@@ -91,12 +93,33 @@ export class AdminConsolePage implements OnInit {
   };
   defaultCommissionPct = 10;
 
+  private lastMasterEvt = this.realtime.lastMasterEvent();
+  private lastVendorEvt = this.realtime.lastVendorOrderEvent();
+  private lastCatPulse = this.realtime.catalogPulse();
+  private lastCfgPulse = this.realtime.publicConfigPulse();
+
+  constructor() {
+    effect(() => {
+      const m = this.realtime.lastMasterEvent();
+      const v = this.realtime.lastVendorOrderEvent();
+      const c = this.realtime.catalogPulse();
+      const cfg = this.realtime.publicConfigPulse();
+      if (m !== this.lastMasterEvt || v !== this.lastVendorEvt || c !== this.lastCatPulse || cfg !== this.lastCfgPulse) {
+        this.lastMasterEvt = m;
+        this.lastVendorEvt = v;
+        this.lastCatPulse = c;
+        this.lastCfgPulse = cfg;
+        this.loadAll(false);
+      }
+    });
+  }
+
   ngOnInit(): void {
     this.loadAll();
   }
 
-  loadAll(): void {
-    this.loading.set(true);
+  loadAll(showSpinner = true): void {
+    if (showSpinner) this.loading.set(true);
     this.admin.getDashboard().subscribe({
       next: (dash) => {
         this.dashboard.set(dash);
@@ -219,7 +242,23 @@ export class AdminConsolePage implements OnInit {
           'success',
           this.i18n.pick('Sub-order refunded and ledger reversed.', 'تم استرداد الطلب الفرعي وعكس القيد المالي.')
         );
-        this.loadAll();
+        this.loadAll(false);
+      },
+      error: (err) => this.toast.show(this.i18n.t().tabAdminOrders, 'error', this.i18n.resolveError(err))
+    });
+  }
+
+  reviewSubOrderRefund(vendorOrderId: string, approve: boolean): void {
+    this.admin.reviewOrderRefund(vendorOrderId, approve).subscribe({
+      next: () => {
+        this.toast.show(
+          this.i18n.t().tabAdminOrders,
+          approve ? 'success' : 'info',
+          approve
+            ? this.i18n.pick('Refund approved and settled.', 'تمت الموافقة على الاسترداد وتنفيذه.')
+            : this.i18n.pick('Refund request declined.', 'تم رفض طلب الاسترداد.')
+        );
+        this.loadAll(false);
       },
       error: (err) => this.toast.show(this.i18n.t().tabAdminOrders, 'error', this.i18n.resolveError(err))
     });

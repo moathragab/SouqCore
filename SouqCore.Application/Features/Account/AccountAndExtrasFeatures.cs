@@ -417,7 +417,8 @@ internal sealed class SubmitProductReviewHandler(
     IProductReviewRepository reviews,
     IUnitOfWork unitOfWork,
     IClock clock,
-    IPlatformSettingRepository? settings = null) : ICommandHandler<SubmitProductReviewCommand, ProductReviewsSummaryDto>
+    IPlatformSettingRepository? settings = null,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<SubmitProductReviewCommand, ProductReviewsSummaryDto>
 {
     public async Task<ProductReviewsSummaryDto> HandleAsync(SubmitProductReviewCommand command, CancellationToken ct)
     {
@@ -470,6 +471,11 @@ internal sealed class SubmitProductReviewHandler(
         }
 
         await unitOfWork.SaveChangesAsync(ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyProductReviewsUpdatedAsync(product.Id, ct);
+        }
 
         var list = await reviews.ListByProductAsync(product.Id, ct);
         var avg = list.Count == 0 ? 0d : Math.Round(list.Average(r => r.Rating), 1);

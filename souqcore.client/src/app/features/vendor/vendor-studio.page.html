@@ -316,6 +316,37 @@
                     </button>
                   }
                 </div>
+
+                @if (sub.refundRequestStatus === 'PendingApproval') {
+                  <div class="sc-alert sc-alert-warning" style="margin-top:8px;">
+                    <div>
+                      <strong>{{ i18n.pick('Customer Refund Request · Pending Approval', 'طلب استرداد من العميل · بانتظار موافقتك') }}</strong>
+                      @if (sub.refundReason) {
+                        <div><small>{{ i18n.pick('Reason', 'السبب') }}: {{ sub.refundReason }}</small></div>
+                      }
+                    </div>
+                    <div class="sc-order-actions-inline" style="margin-top:6px;">
+                      <input
+                        type="text"
+                        class="sc-input sc-input-sm"
+                        [(ngModel)]="refundNoteDrafts[sub.id]"
+                        [placeholder]="i18n.pick('Decision note (optional)', 'ملاحظة القرار (اختياري)')" />
+                      <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="reviewRefund(sub.id, true)">
+                        {{ i18n.pick('Approve Refund', 'موافقة على الاسترداد') }}
+                      </button>
+                      <button type="button" class="sc-btn sc-btn-danger sc-btn-sm" (click)="reviewRefund(sub.id, false)">
+                        {{ i18n.pick('Reject', 'رفض') }}
+                      </button>
+                    </div>
+                  </div>
+                } @else if (sub.refundRequestStatus === 'Rejected') {
+                  <small class="sc-muted-text" style="display:block; margin-top:6px;">
+                    {{ i18n.pick('Refund request declined', 'تم رفض طلب الاسترداد') }}
+                    @if (sub.refundReviewNote) {
+                      · {{ sub.refundReviewNote }}
+                    }
+                  </small>
+                }
               </div>
             }
           </div>

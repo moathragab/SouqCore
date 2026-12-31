@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -9,6 +9,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { CartService } from '../../core/services/cart.service';
 import { CatalogService } from '../../core/services/catalog.service';
 import { ConfigService } from '../../core/services/config.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
 
 @Component({
@@ -27,9 +28,11 @@ export class ProductDetailPage implements OnInit {
   private readonly router = inject(Router);
   private readonly catalog = inject(CatalogService);
   private readonly cart = inject(CartService);
+  private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
   private readonly destroyRef = inject(DestroyRef);
 
+  readonly currentProductId = signal<string | null>(null);
   readonly product = signal<ProductDetail | null>(null);
   readonly reviewsSummary = signal<ProductReviewsSummaryDto | null>(null);
   readonly loading = signal(true);
@@ -45,10 +48,39 @@ export class ProductDetailPage implements OnInit {
   reviewRating = 5;
   reviewTitle = '';
   reviewComment = '';
+  private lastCatalogPulse = this.realtime.catalogPulse();
+  private lastReviewsTs = this.realtime.reviewsPulse()?.ts ?? 0;
+
+  constructor() {
+    effect(() => {
+      const id = this.currentProductId();
+      const catPulse = this.realtime.catalogPulse();
+      if (id && catPulse !== this.lastCatalogPulse) {
+        this.lastCatalogPulse = catPulse;
+        this.catalog.getProduct(id).subscribe({
+          next: (dto) => this.product.set(dto),
+          error: () => {}
+        });
+      }
+    });
+
+    effect(() => {
+      const id = this.currentProductId();
+      const revPulse = this.realtime.reviewsPulse();
+      if (id && revPulse && revPulse.ts !== this.lastReviewsTs && (!revPulse.productId || revPulse.productId === id)) {
+        this.lastReviewsTs = revPulse.ts;
+        this.catalog.getProductReviews(id).subscribe({
+          next: (rev) => this.reviewsSummary.set(rev),
+          error: () => {}
+        });
+      }
+    });
+  }
 
   ngOnInit(): void {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       const id = params.get('id');
+      this.currentProductId.set(id);
       this.qty.set(1);
       if (!id) {
         this.product.set(null);

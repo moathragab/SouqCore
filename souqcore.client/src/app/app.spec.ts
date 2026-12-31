@@ -310,4 +310,68 @@ describe('SouqCore Web Application', () => {
     expect(fixture.componentInstance.appliedCoupon()).toBeNull();
     expect(fixture.componentInstance.supportedProviders()).toEqual([]);
   });
+
+  it('distinguishes instant refund before shipment from approval refund after shipment in MyOrdersPage', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(MyOrdersPage);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/v1/orders/my').flush([
+      {
+        id: 'o2',
+        orderNumber: 'SC-20261231-REF2',
+        customerId: 'u1',
+        status: 'Paid',
+        totalAmount: 300,
+        currency: 'USD',
+        shippingCity: 'Cairo',
+        shippingAddress: '10 Nile St',
+        stripePaymentIntentId: 'pi_sim_123',
+        reservationExpiresAtUtc: '2026-12-31T10:00:00Z',
+        createdAtUtc: '2026-12-31T09:45:00Z',
+        paidAtUtc: '2026-12-31T09:46:00Z',
+        vendorOrders: [
+          {
+            id: 'vo-proc',
+            subOrderNumber: 'SC-20261231-REF2-01',
+            vendorStoreId: 'v1',
+            vendorNameEn: 'Nord Audio',
+            vendorNameAr: 'نورد',
+            status: 'Processing',
+            subtotalAmount: 100,
+            platformFeeAmount: 10,
+            vendorNetAmount: 90,
+            currency: 'USD',
+            trackingCode: null,
+            updatedAtUtc: '2026-12-31T09:47:00Z',
+            items: [],
+            refundRequestStatus: 'None'
+          },
+          {
+            id: 'vo-ship',
+            subOrderNumber: 'SC-20261231-REF2-02',
+            vendorStoreId: 'v2',
+            vendorNameEn: 'Kinetik',
+            vendorNameAr: 'كينيتك',
+            status: 'Shipped',
+            subtotalAmount: 200,
+            platformFeeAmount: 20,
+            vendorNetAmount: 180,
+            currency: 'USD',
+            trackingCode: 'TRK-55',
+            updatedAtUtc: '2026-12-31T09:48:00Z',
+            items: [],
+            refundRequestStatus: 'PendingApproval',
+            refundReason: 'Box dented'
+          }
+        ]
+      }
+    ]);
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Instant Refund');
+    expect(text).toContain('Refund Pending Approval');
+    expect(text).toContain('Box dented');
+  });
 });

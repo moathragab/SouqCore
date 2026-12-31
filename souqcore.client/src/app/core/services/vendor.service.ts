@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
+  MasterOrderDto,
   ProductDetail,
   VendorDashboardDto,
   VendorOrderDto,
@@ -70,6 +71,17 @@ export class VendorService {
     return this.http.patch<VendorOrderDto>(`/api/v1/vendor/orders/${vendorOrderId}/status`, {
       targetStatus,
       trackingCode: trackingCode?.trim() || null
+    });
+  }
+
+  reviewOrderRefund(
+    vendorOrderId: string,
+    approve: boolean,
+    note?: string | null
+  ): Observable<MasterOrderDto> {
+    return this.http.post<MasterOrderDto>(`/api/v1/vendor/orders/${vendorOrderId}/refund-decision`, {
+      approve,
+      note: note?.trim() || null
     });
   }
 

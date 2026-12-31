@@ -34,11 +34,6 @@
 </section>
 
 <section class="sc-container sc-section">
-  @if (config.config().maintenanceModeEnabled) {
-    <div class="sc-alert sc-alert-warning">
-      {{ i18n.pick('Scheduled Maintenance Active — Browsing remains available while checkout is temporarily paused.', 'صيانة مجدولة نشطة — التصفح متاح حالياً بينما تم إيقاف إتمام الطلبات مؤقتاً.') }}
-    </div>
-  }
   @if (isPreviewRole()) {
     <div class="sc-preview-banner">
       <span>{{ auth.role() === 'Vendor' ? i18n.t().previewBannerVendor : i18n.t().previewBannerAdmin }}</span>

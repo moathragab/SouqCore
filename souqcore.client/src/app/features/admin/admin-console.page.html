@@ -324,7 +324,17 @@
                   <td>
                     <div class="sc-order-actions-inline">
                       @for (sub of item.order.vendorOrders; track sub.id) {
-                        @if (sub.status === 'Paid' || sub.status === 'Processing' || sub.status === 'Shipped' || sub.status === 'Delivered') {
+                        @if (sub.refundRequestStatus === 'PendingApproval') {
+                          <span class="sc-badge sc-badge-warning">
+                            {{ i18n.pick('Refund Pending', 'بانتظار موافقة') }} ({{ sub.subOrderNumber.split('-').pop() }})
+                          </span>
+                          <button type="button" class="sc-btn sc-btn-primary sc-btn-sm" (click)="reviewSubOrderRefund(sub.id, true)">
+                            {{ i18n.pick('Approve', 'موافقة') }}
+                          </button>
+                          <button type="button" class="sc-btn sc-btn-danger sc-btn-sm" (click)="reviewSubOrderRefund(sub.id, false)">
+                            {{ i18n.pick('Reject', 'رفض') }}
+                          </button>
+                        } @else if (sub.status === 'Paid' || sub.status === 'Processing' || sub.status === 'Shipped' || sub.status === 'Delivered') {
                           <button type="button" class="sc-btn sc-btn-outline sc-btn-sm" (click)="refundSubOrder(sub.id)">
                             {{ i18n.pick('Refund', 'استرداد') }} {{ sub.subOrderNumber.split('-').pop() }}
                           </button>
@@ -444,6 +454,26 @@
           <label class="sc-switch-row">
             <span>{{ i18n.pick('Show Top Storefront Announcement Banner', 'إظهار شريط الإعلانات أعلى المتجر') }}</span>
             <input type="checkbox" name="annEnabled" [(ngModel)]="platformSettings.announcementEnabled" />
+          </label>
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Maintenance Mode (Pause Checkout & Signups)', 'وضع الصيانة (إيقاف الطلبات والتسجيل مؤقتاً)') }}</span>
+            <input type="checkbox" name="maintMode" [(ngModel)]="platformSettings.maintenanceModeEnabled" />
+          </label>
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Allow New Registrations', 'السماح بتسجيل الحسابات والمتاجر الجديدة') }}</span>
+            <input type="checkbox" name="regOpen" [(ngModel)]="platformSettings.registrationOpen" />
+          </label>
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Enable Paymob Checkout', 'تفعيل بوابة الدفع Paymob') }}</span>
+            <input type="checkbox" name="paymobEn" [(ngModel)]="platformSettings.paymobCheckoutEnabled" />
+          </label>
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Enable Customer Reviews', 'تفعيل تقييمات المنتجات') }}</span>
+            <input type="checkbox" name="revEn" [(ngModel)]="platformSettings.reviewsEnabled" />
+          </label>
+          <label class="sc-switch-row">
+            <span>{{ i18n.pick('Enable Promo Codes', 'تفعيل أكواد الخصم') }}</span>
+            <input type="checkbox" name="promoEn" [(ngModel)]="platformSettings.promoCodesEnabled" />
           </label>
 
           <div>

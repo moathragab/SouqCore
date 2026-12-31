@@ -84,7 +84,7 @@ builder.Services
     });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? ["https://localhost:4200", "http://localhost:4200"];
+    ?? ["https://localhost:4200", "http://localhost:4200", "http://127.0.0.1:4300", "http://localhost:4300"];
 
 builder.Services.AddCors(options =>
 {

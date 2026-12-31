@@ -246,7 +246,13 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     style: const TextStyle(color: SouqColors.inkSecondary, fontSize: 12),
                   ),
-                  if (!cfg.registrationOpen) ...[
+                  if (cfg.maintenanceModeEnabled) ...[
+                    const SizedBox(height: 8),
+                    SouqBadge(
+                      label: t.pick('Maintenance mode active — new signups paused', 'وضع الصيانة نشط — التسجيل الجديد متوقف مؤقتاً'),
+                      tone: SouqBadgeTone.warning,
+                    ),
+                  ] else if (!cfg.registrationOpen) ...[
                     const SizedBox(height: 8),
                     SouqBadge(
                       label: t.pick('New signups temporarily paused', 'التسجيل الجديد متوقف مؤقتاً'),
@@ -290,7 +296,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : Text(
-                            _isRegister
+                            isRegister
                                 ? t.pick('Create Shopper Account', 'إنشاء حساب المشتري')
                                 : t.pick('Sign In', 'دخول'),
                           ),

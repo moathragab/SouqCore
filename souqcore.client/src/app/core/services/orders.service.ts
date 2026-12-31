@@ -47,7 +47,9 @@ export class OrdersService {
     return this.http.post<WebhookProcessResult>('/api/v1/orders/paymob/confirm', queryParams);
   }
 
-  refundVendorOrder(vendorOrderId: string): Observable<MasterOrderDto> {
-    return this.http.post<MasterOrderDto>(`/api/v1/orders/vendor-orders/${vendorOrderId}/refund`, {});
+  refundVendorOrder(vendorOrderId: string, reason?: string | null): Observable<MasterOrderDto> {
+    return this.http.post<MasterOrderDto>(`/api/v1/orders/vendor-orders/${vendorOrderId}/refund`, {
+      reason: reason?.trim() || null
+    });
   }
 }

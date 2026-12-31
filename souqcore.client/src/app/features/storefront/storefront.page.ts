@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -8,6 +8,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { CartService } from '../../core/services/cart.service';
 import { CatalogService } from '../../core/services/catalog.service';
 import { ConfigService } from '../../core/services/config.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
 
 @Component({
@@ -24,6 +25,7 @@ export class StorefrontPage implements OnInit, OnDestroy {
   readonly account = inject(AccountService);
   private readonly catalog = inject(CatalogService);
   private readonly cart = inject(CartService);
+  private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
@@ -51,12 +53,28 @@ export class StorefrontPage implements OnInit, OnDestroy {
   );
   readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalCount() / this.pageSize)));
   private searchDebounce: ReturnType<typeof setTimeout> | null = null;
+  private lastCatalogPulse = this.realtime.catalogPulse();
 
-  ngOnInit(): void {
+  constructor() {
+    effect(() => {
+      const pulse = this.realtime.catalogPulse();
+      if (pulse !== this.lastCatalogPulse) {
+        this.lastCatalogPulse = pulse;
+        this.loadVendors();
+        this.loadProducts();
+      }
+    });
+  }
+
+  private loadVendors(): void {
     this.catalog.getApprovedVendors().subscribe({
       next: (list) => this.vendors.set(list),
       error: () => {}
     });
+  }
+
+  ngOnInit(): void {
+    this.loadVendors();
     this.loadProducts();
   }
 

@@ -618,8 +618,15 @@ class SouqCoreApiClient {
     return MasterOrderDto.fromJson(data as Map<String, dynamic>);
   }
 
-  Future<MasterOrderDto> refundVendorOrder(String vendorOrderId) async {
-    final data = await _request('POST', '/api/v1/orders/vendor-orders/$vendorOrderId/refund');
+  Future<MasterOrderDto> refundVendorOrder(String vendorOrderId, {String? reason}) async {
+    final trimmed = reason?.trim();
+    final data = await _request(
+      'POST',
+      '/api/v1/orders/vendor-orders/$vendorOrderId/refund',
+      body: {
+        'reason': (trimmed != null && trimmed.isNotEmpty) ? trimmed : null,
+      },
+    );
     return MasterOrderDto.fromJson(data as Map<String, dynamic>);
   }
 

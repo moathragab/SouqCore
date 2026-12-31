@@ -148,6 +148,11 @@ erDiagram
         decimal platform_fee_amount "numeric(18,2)"
         decimal vendor_net_amount "numeric(18,2)"
         string tracking_code
+        string refund_request_status "None|PendingApproval|Approved|Rejected"
+        string refund_reason
+        string refund_review_note
+        timestamptz refund_requested_at_utc
+        timestamptz refund_reviewed_at_utc
         timestamptz updated_at_utc
     }
 

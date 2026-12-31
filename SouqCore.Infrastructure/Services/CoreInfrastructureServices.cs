@@ -37,6 +37,18 @@ internal sealed class NoOpRealtimeNotifier : IRealtimeNotifier
 
     public Task NotifyUserNotificationAsync(Guid userId, Guid notificationId, string titleEn, string titleAr, CancellationToken ct) =>
         Task.CompletedTask;
+
+    public Task NotifyPublicConfigUpdatedAsync(string source, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task NotifyCatalogUpdatedAsync(string scope, Guid? entityId, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task NotifyProductReviewsUpdatedAsync(Guid productId, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task NotifySystemAnnouncementAsync(string titleEn, string titleAr, string messageEn, string messageAr, string severity, CancellationToken ct) =>
+        Task.CompletedTask;
 }
 
 /// <summary>

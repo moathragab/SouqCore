@@ -1,4 +1,5 @@
 import { Component, OnInit, effect, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { MasterOrderDto, VendorOrderDto } from '../../core/models/api.models';
@@ -12,7 +13,7 @@ import { ToastService } from '../../core/services/toast.service';
 @Component({
   selector: 'app-my-orders-page',
   standalone: true,
-  imports: [RouterLink],
+  imports: [FormsModule, RouterLink],
   templateUrl: './my-orders.page.html',
   styleUrl: './my-orders.page.css'
 })
@@ -28,17 +29,21 @@ export class MyOrdersPage implements OnInit {
   readonly ordersList = signal<MasterOrderDto[]>([]);
   readonly loading = signal(true);
   readonly busyOrderId = signal<string | null>(null);
+  refundReasonDrafts: Record<string, string> = {};
 
   private lastSeenMaster = this.realtime.lastMasterEvent();
   private lastSeenVendor = this.realtime.lastVendorOrderEvent();
+  private lastSeenNotif = this.realtime.notificationPulse();
 
   constructor() {
     effect(() => {
       const m = this.realtime.lastMasterEvent();
       const v = this.realtime.lastVendorOrderEvent();
-      if (m !== this.lastSeenMaster || v !== this.lastSeenVendor) {
+      const n = this.realtime.notificationPulse();
+      if (m !== this.lastSeenMaster || v !== this.lastSeenVendor || n !== this.lastSeenNotif) {
         this.lastSeenMaster = m;
         this.lastSeenVendor = v;
+        this.lastSeenNotif = n;
         this.loadOrders(false);
       }
     });
@@ -108,13 +113,23 @@ export class MyOrdersPage implements OnInit {
     });
   }
 
-  refundSubOrder(vendorOrderId: string): void {
-    this.busyOrderId.set(vendorOrderId);
-    this.orders.refundVendorOrder(vendorOrderId).subscribe({
-      next: () => {
+  refundSubOrder(sub: VendorOrderDto): void {
+    this.busyOrderId.set(sub.id);
+    const reason = this.refundReasonDrafts[sub.id] ?? null;
+    this.orders.refundVendorOrder(sub.id, reason).subscribe({
+      next: (updated) => {
         this.busyOrderId.set(null);
+        delete this.refundReasonDrafts[sub.id];
         this.account.refreshNotifications();
-        this.toast.show(this.i18n.t().ordersTitle, 'success', this.i18n.pick('Refund processed', 'تم تنفيذ الاسترداد المالي'));
+        const updatedSub = updated.vendorOrders.find((v) => v.id === sub.id);
+        const pendingApproval = updatedSub?.refundRequestStatus === 'PendingApproval';
+        this.toast.show(
+          this.i18n.t().ordersTitle,
+          pendingApproval ? 'info' : 'success',
+          pendingApproval
+            ? this.i18n.pick('Refund request submitted for vendor or admin approval.', 'تم إرسال طلب الاسترداد بانتظار موافقة التاجر أو الإدارة.')
+            : this.i18n.pick('Refund processed immediately.', 'تم تنفيذ الاسترداد المالي فوراً.')
+        );
         this.loadOrders(false);
       },
       error: (err) => {
@@ -125,7 +140,14 @@ export class MyOrdersPage implements OnInit {
   }
 
   canRefund(sub: VendorOrderDto): boolean {
-    return sub.status === 'Paid' || sub.status === 'Processing' || sub.status === 'Shipped' || sub.status === 'Delivered';
+    return (
+      (sub.status === 'Paid' || sub.status === 'Processing' || sub.status === 'Shipped' || sub.status === 'Delivered') &&
+      sub.refundRequestStatus !== 'PendingApproval'
+    );
+  }
+
+  requiresRefundApproval(sub: VendorOrderDto): boolean {
+    return sub.status === 'Shipped' || sub.status === 'Delivered';
   }
 
   statusClass(status: string): string {

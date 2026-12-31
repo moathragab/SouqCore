@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:souqcore_mobile/core/api_client.dart';
 import 'package:souqcore_mobile/core/app_state.dart';
 import 'package:souqcore_mobile/core/i18n.dart';
-import 'package:souqcore_mobile/core/models.dart' show AuthUser;
+import 'package:souqcore_mobile/core/models.dart' show AuthUser, VendorOrderDto;
 import 'package:souqcore_mobile/core/paymob_webview.dart';
 import 'package:souqcore_mobile/core/token_storage.dart';
 import 'package:souqcore_mobile/main.dart';
@@ -614,5 +614,26 @@ void main() {
 
     expect(find.textContaining('SignalR'), findsNothing);
     expect(find.textContaining('instant shipping updates'), findsOneWidget);
+  });
+
+  test('VendorOrderDto parses refund approval fields cleanly', () {
+    final dto = VendorOrderDto.fromJson({
+      'id': 'vo-1',
+      'subOrderNumber': 'SC-20261231-01',
+      'vendorStoreId': 'v1',
+      'vendorNameEn': 'Nord Audio',
+      'vendorNameAr': 'نورد',
+      'status': 'Shipped',
+      'subtotalAmount': 120.0,
+      'platformFeeAmount': 12.0,
+      'vendorNetAmount': 108.0,
+      'refundRequestStatus': 'PendingApproval',
+      'refundReason': 'Damaged parcel',
+      'refundReviewNote': 'Awaiting warehouse check',
+    });
+
+    expect(dto.refundRequestStatus, 'PendingApproval');
+    expect(dto.refundReason, 'Damaged parcel');
+    expect(dto.refundReviewNote, 'Awaiting warehouse check');
   });
 }

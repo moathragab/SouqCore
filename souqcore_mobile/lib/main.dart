@@ -67,11 +67,47 @@ class _SouqCoreAppState extends State<SouqCoreApp> {
   }
 }
 
-class SouqShell extends StatelessWidget {
+class SouqShell extends StatefulWidget {
   final SouqAppState state;
   const SouqShell({super.key, required this.state});
 
+  @override
+  State<SouqShell> createState() => _SouqShellState();
+}
+
+class _SouqShellState extends State<SouqShell> {
+  int _lastToastNonce = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.addListener(_onStateChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    final pending = widget.state.pendingLiveToast;
+    if (pending == null || pending.nonce == _lastToastNonce) return;
+    _lastToastNonce = pending.nonce;
+    widget.state.consumeLiveToast();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final tone = switch (pending.tone) {
+        'success' => SouqToastTone.success,
+        'warning' => SouqToastTone.warning,
+        _ => SouqToastTone.info,
+      };
+      showSouqToast(context, pending.message, tone: tone);
+    });
+  }
+
   List<_NavSpec> _tabs() {
+    final state = widget.state;
     final t = state.t;
     return [
       _NavSpec(
@@ -114,6 +150,7 @@ class SouqShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = widget.state;
     final t = state.t;
     final tabs = _tabs();
     final safeIndex = state.activeTabIndex.clamp(0, tabs.length - 1);

@@ -148,9 +148,14 @@ internal sealed class ReviewVendorStatusHandler(
 
         await unitOfWork.SaveChangesAsync(ct);
 
-        if (note is not null && realtimeNotifier is not null)
+        if (realtimeNotifier is not null)
         {
-            await realtimeNotifier.NotifyUserNotificationAsync(store.OwnerUserId, note.Id, note.TitleEn, note.TitleAr, ct);
+            if (note is not null)
+            {
+                await realtimeNotifier.NotifyUserNotificationAsync(store.OwnerUserId, note.Id, note.TitleEn, note.TitleAr, ct);
+            }
+
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("vendor-status", store.Id, ct);
         }
 
         return new AdminVendorDto(
@@ -325,9 +330,14 @@ internal sealed class AdminModerateProductHandler(
 
         await unitOfWork.SaveChangesAsync(ct);
 
-        if (modNote is not null && realtimeNotifier is not null)
+        if (realtimeNotifier is not null)
         {
-            await realtimeNotifier.NotifyUserNotificationAsync(modNote.UserId, modNote.Id, modNote.TitleEn, modNote.TitleAr, ct);
+            if (modNote is not null)
+            {
+                await realtimeNotifier.NotifyUserNotificationAsync(modNote.UserId, modNote.Id, modNote.TitleEn, modNote.TitleAr, ct);
+            }
+
+            await realtimeNotifier.NotifyCatalogUpdatedAsync("product-moderation", product.Id, ct);
         }
         var inv = await inventories.GetByProductIdAsync(product.Id, ct);
         return new AdminProductDto(
@@ -453,7 +463,8 @@ public sealed record ToggleCouponCommand(Guid CouponId, bool IsActive) : IComman
 internal sealed class ToggleCouponHandler(
     ICurrentUserService currentUser,
     ICouponRepository coupons,
-    IUnitOfWork unitOfWork) : ICommandHandler<ToggleCouponCommand, CouponDto>
+    IUnitOfWork unitOfWork,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<ToggleCouponCommand, CouponDto>
 {
     public async Task<CouponDto> HandleAsync(ToggleCouponCommand command, CancellationToken ct)
     {
@@ -463,6 +474,11 @@ internal sealed class ToggleCouponHandler(
 
         coupon.ToggleActive(command.IsActive);
         await unitOfWork.SaveChangesAsync(ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyPublicConfigUpdatedAsync("coupon-toggle", ct);
+        }
 
         return new CouponDto(
             coupon.Id, coupon.Code, coupon.DiscountType, coupon.DiscountValue,
@@ -530,7 +546,8 @@ internal sealed class UpdatePlatformSettingsHandler(
     ICurrentUserService currentUser,
     IPlatformSettingRepository settings,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<UpdatePlatformSettingsCommand, PlatformSettingsDto>
+    IClock clock,
+    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<UpdatePlatformSettingsCommand, PlatformSettingsDto>
 {
     public async Task<PlatformSettingsDto> HandleAsync(UpdatePlatformSettingsCommand command, CancellationToken ct)
     {
@@ -569,6 +586,12 @@ internal sealed class UpdatePlatformSettingsHandler(
         }
 
         await unitOfWork.SaveChangesAsync(ct);
+
+        if (realtimeNotifier is not null)
+        {
+            await realtimeNotifier.NotifyPublicConfigUpdatedAsync("platform-settings", ct);
+        }
+
         return AdminSettingsMapper.Map(cfg);
     }
 }
@@ -635,6 +658,17 @@ internal sealed class BroadcastSystemNotificationHandler(
         foreach (var note in created)
         {
             await realtimeNotifier.NotifyUserNotificationAsync(note.UserId, note.Id, note.TitleEn, note.TitleAr, ct);
+        }
+
+        if (command.TargetScope.Trim().Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            await realtimeNotifier.NotifySystemAnnouncementAsync(
+                command.TitleEn,
+                command.TitleAr,
+                command.MessageEn,
+                command.MessageAr,
+                "broadcast",
+                ct);
         }
 
         return created.Count;

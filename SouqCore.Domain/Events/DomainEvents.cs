@@ -32,6 +32,14 @@ public sealed record VendorOrderRefundedDomainEvent(
     string Currency,
     DateTimeOffset OccurredAtUtc) : IDomainEvent;
 
+public sealed record VendorOrderRefundRequestedDomainEvent(
+    Guid VendorOrderId,
+    Guid MasterOrderId,
+    Guid VendorStoreId,
+    string SubOrderNumber,
+    string? Reason,
+    DateTimeOffset OccurredAtUtc) : IDomainEvent;
+
 public sealed record LowStockDomainEvent(
     Guid ProductId,
     Guid VendorStoreId,

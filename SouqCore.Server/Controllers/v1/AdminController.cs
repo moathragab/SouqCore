@@ -65,6 +65,16 @@ public sealed class AdminController(IDispatcher dispatcher) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<AdminOrderSummaryDto>>> Orders(CancellationToken ct) =>
         Ok(await dispatcher.SendQueryAsync(new GetAdminOrdersQuery(), ct));
 
+    [HttpPost("orders/vendor-orders/{vendorOrderId:guid}/refund-decision")]
+    [ProducesResponseType<MasterOrderDto>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<MasterOrderDto>> ReviewVendorOrderRefund(
+        Guid vendorOrderId,
+        [FromBody] RefundDecisionRequest request,
+        CancellationToken ct) =>
+        Ok(await dispatcher.SendCommandAsync(
+            new ReviewVendorOrderRefundCommand(vendorOrderId, request.Approve, request.Note),
+            ct));
+
     [HttpGet("coupons")]
     [ProducesResponseType<IReadOnlyList<CouponDto>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<CouponDto>>> Coupons(CancellationToken ct) =>

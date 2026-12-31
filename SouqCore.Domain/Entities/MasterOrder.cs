@@ -294,12 +294,70 @@ public sealed class MasterOrder : AggregateRoot
     }
 
     /// <summary>
-    /// Refunds a paid/fulfilled vendor sub-order and emits a financial reversal domain event.
+    /// Refunds a paid/fulfilled vendor sub-order immediately and emits a financial reversal domain event.
     /// </summary>
-    public VendorOrder RefundVendorOrder(Guid vendorOrderId, DateTimeOffset utcNow)
+    public VendorOrder RefundVendorOrder(Guid vendorOrderId, DateTimeOffset utcNow, string? reason = null)
     {
         var subOrder = GetVendorOrder(vendorOrderId);
         var previous = subOrder.Status;
+        var refundableCustomerAmount = CalculateRefundableCustomerAmount(vendorOrderId);
+        subOrder.TransitionTo(VendorOrderStatus.Refunded, null, utcNow);
+        subOrder.MarkImmediateRefund(reason, utcNow);
+        SyncStatusFromVendorOrders();
+
+        RaiseDomainEvent(new VendorOrderStatusChangedDomainEvent(
+            subOrder.Id,
+            Id,
+            subOrder.VendorStoreId,
+            subOrder.SubOrderNumber,
+            previous,
+            VendorOrderStatus.Refunded,
+            utcNow));
+
+        RaiseDomainEvent(new VendorOrderRefundedDomainEvent(
+            subOrder.Id,
+            Id,
+            subOrder.VendorStoreId,
+            refundableCustomerAmount,
+            subOrder.SubtotalAmount.Currency,
+            utcNow));
+
+        return subOrder;
+    }
+
+    /// <summary>
+    /// Submits a refund request awaiting vendor or admin approval for a shipped or delivered sub-order.
+    /// </summary>
+    public VendorOrder SubmitVendorOrderRefundRequest(Guid vendorOrderId, string? reason, DateTimeOffset utcNow)
+    {
+        var subOrder = GetVendorOrder(vendorOrderId);
+        subOrder.RequestRefundApproval(reason, utcNow);
+
+        RaiseDomainEvent(new VendorOrderRefundRequestedDomainEvent(
+            subOrder.Id,
+            Id,
+            subOrder.VendorStoreId,
+            subOrder.SubOrderNumber,
+            subOrder.RefundReason,
+            utcNow));
+
+        return subOrder;
+    }
+
+    /// <summary>
+    /// Resolves a pending refund request by either approving (issuing the refund) or rejecting it.
+    /// </summary>
+    public VendorOrder ReviewVendorOrderRefund(Guid vendorOrderId, bool approve, string? note, DateTimeOffset utcNow)
+    {
+        var subOrder = GetVendorOrder(vendorOrderId);
+        var previous = subOrder.Status;
+        subOrder.ResolveRefundRequest(approve, note, utcNow);
+
+        if (!approve)
+        {
+            return subOrder;
+        }
+
         var refundableCustomerAmount = CalculateRefundableCustomerAmount(vendorOrderId);
         subOrder.TransitionTo(VendorOrderStatus.Refunded, null, utcNow);
         SyncStatusFromVendorOrders();
@@ -380,6 +438,11 @@ public sealed class VendorOrder : Entity
     public Money PlatformFeeAmount { get; private set; }
     public Money VendorNetAmount { get; private set; }
     public string? TrackingCode { get; private set; }
+    public RefundRequestStatus RefundRequestStatus { get; private set; }
+    public string? RefundReason { get; private set; }
+    public string? RefundReviewNote { get; private set; }
+    public DateTimeOffset? RefundRequestedAtUtc { get; private set; }
+    public DateTimeOffset? RefundReviewedAtUtc { get; private set; }
     public DateTimeOffset CreatedAtUtc { get; private set; }
     public DateTimeOffset UpdatedAtUtc { get; private set; }
 
@@ -403,6 +466,7 @@ public sealed class VendorOrder : Entity
         MasterOrderId = masterOrderId;
         VendorStoreId = vendorStoreId;
         Status = VendorOrderStatus.Reserved;
+        RefundRequestStatus = RefundRequestStatus.None;
         SubtotalAmount = subtotalAmount;
         PlatformFeeAmount = platformFeeAmount;
         VendorNetAmount = vendorNetAmount;
@@ -437,6 +501,60 @@ public sealed class VendorOrder : Entity
 
         Status = targetStatus;
         UpdatedAtUtc = utcNow;
+    }
+
+    internal void MarkImmediateRefund(string? reason, DateTimeOffset utcNow)
+    {
+        RefundRequestStatus = RefundRequestStatus.Approved;
+        RefundReason = NormalizeNote(reason, 400);
+        RefundRequestedAtUtc ??= utcNow;
+        RefundReviewedAtUtc = utcNow;
+    }
+
+    internal void RequestRefundApproval(string? reason, DateTimeOffset utcNow)
+    {
+        if (Status is not (VendorOrderStatus.Shipped or VendorOrderStatus.Delivered))
+        {
+            throw new InvalidStateTransitionException(
+                "REFUND_APPROVAL_NOT_REQUIRED",
+                $"Sub-order '{SubOrderNumber}' in status '{Status}' does not require vendor approval.");
+        }
+
+        if (RefundRequestStatus == RefundRequestStatus.PendingApproval)
+        {
+            throw new DomainRuleViolationException(
+                "REFUND_ALREADY_PENDING",
+                $"A refund request for sub-order '{SubOrderNumber}' is already awaiting approval.");
+        }
+
+        RefundRequestStatus = RefundRequestStatus.PendingApproval;
+        RefundReason = NormalizeNote(reason, 400);
+        RefundReviewNote = null;
+        RefundRequestedAtUtc = utcNow;
+        RefundReviewedAtUtc = null;
+        UpdatedAtUtc = utcNow;
+    }
+
+    internal void ResolveRefundRequest(bool approve, string? note, DateTimeOffset utcNow)
+    {
+        if (RefundRequestStatus != RefundRequestStatus.PendingApproval)
+        {
+            throw new InvalidStateTransitionException(
+                "REFUND_REQUEST_NOT_PENDING",
+                $"Sub-order '{SubOrderNumber}' has no pending refund approval request.");
+        }
+
+        RefundRequestStatus = approve ? RefundRequestStatus.Approved : RefundRequestStatus.Rejected;
+        RefundReviewNote = NormalizeNote(note, 400);
+        RefundReviewedAtUtc = utcNow;
+        UpdatedAtUtc = utcNow;
+    }
+
+    private static string? NormalizeNote(string? value, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
     }
 }
 

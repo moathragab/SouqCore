@@ -60,6 +60,10 @@ class SouqI18n {
         return pick('Cancelled', 'ملغي');
       case 'Refunded':
         return pick('Refunded', 'مسترد');
+      case 'PendingApproval':
+        return pick('Refund Pending', 'استرداد قيد الموافقة');
+      case 'Rejected':
+        return pick('Declined', 'مرفوض');
       default:
         return status;
     }
@@ -124,6 +128,12 @@ class SouqI18n {
         return pick('Paymob settlement currency did not match.', 'عملة التسوية في Paymob غير مطابقة.');
       case 'INVALID_RETURN_URL':
         return pick('Checkout return URL is not permitted.', 'رابط العودة بعد الدفع غير مصرح به.');
+      case 'REFUND_ALREADY_PENDING':
+        return pick('A refund request is already awaiting approval.', 'يوجد طلب استرداد بانتظار الموافقة بالفعل.');
+      case 'REFUND_REQUEST_NOT_PENDING':
+        return pick('No pending refund request was found.', 'لا يوجد طلب استرداد معلق.');
+      case 'REFUND_APPROVAL_NOT_REQUIRED':
+        return pick('Orders before shipment refund immediately without approval.', 'الطلبات قبل الشحن تسترد فوراً بدون الحاجة لموافقة.');
       case 'GOOGLE_TOKEN_INVALID':
         return pick('Google sign-in could not be verified.', 'تعذر التحقق من حساب Google.');
       case 'GOOGLE_ACCOUNT_MISMATCH':

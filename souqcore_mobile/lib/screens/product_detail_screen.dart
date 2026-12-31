@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../core/api_client.dart';
 import '../core/app_state.dart';
@@ -38,18 +39,50 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   final _titleCtrl = TextEditingController();
   final _commentCtrl = TextEditingController();
   bool _submittingReview = false;
+  int _lastCatalogNonce = 0;
+  int _lastReviewNonce = 0;
 
   @override
   void initState() {
     super.initState();
+    _lastCatalogNonce = widget.state.catalogRefreshNonce;
+    _lastReviewNonce = widget.state.reviewRefreshNonce;
+    widget.state.addListener(_onStateChanged);
     _load();
   }
 
   @override
   void dispose() {
+    widget.state.removeListener(_onStateChanged);
     _titleCtrl.dispose();
     _commentCtrl.dispose();
     super.dispose();
+  }
+
+  void _onStateChanged() {
+    final catNonce = widget.state.catalogRefreshNonce;
+    final revNonce = widget.state.reviewRefreshNonce;
+    if (catNonce != _lastCatalogNonce || revNonce != _lastReviewNonce) {
+      _lastCatalogNonce = catNonce;
+      _lastReviewNonce = revNonce;
+      unawaited(_reloadLive());
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _reloadLive() async {
+    try {
+      final results = await Future.wait([
+        widget.state.api.fetchProductDetail(widget.productId),
+        widget.state.api.fetchReviews(widget.productId),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _detail = results[0] as ProductDetail;
+        _reviews = results[1] as ProductReviewsSummary;
+      });
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -513,7 +546,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                   ),
                                 ),
                               ),
-                            if (!widget.state.isCustomer)
+                            if (!widget.state.config.reviewsEnabled)
+                              SouqSectionCard(
+                                child: Text(
+                                  t.pick(
+                                    'Customer reviews are temporarily paused by system administration.',
+                                    'تقييمات المشترين متوقفة مؤقتاً من إدارة النظام.',
+                                  ),
+                                  style: const TextStyle(color: SouqColors.inkSecondary, fontSize: 12.5),
+                                ),
+                              )
+                            else if (!widget.state.isCustomer)
                               SouqSectionCard(
                                 child: Text(
                                   t.pick(
@@ -523,7 +566,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                   style: const TextStyle(color: SouqColors.inkSecondary, fontSize: 12.5),
                                 ),
                               ),
-                            if (widget.state.isCustomer) ...[
+                            if (widget.state.isCustomer && widget.state.config.reviewsEnabled) ...[
                               const SizedBox(height: 8),
                               SouqSectionCard(
                                 child: Column(

@@ -9,6 +9,8 @@ import {
   AdminVendorDto,
   CouponDiscountType,
   CouponDto,
+  InfrastructureHealthReport,
+  MasterOrderDto,
   PlatformSettingsDto
 } from '../models/api.models';
 
@@ -51,6 +53,17 @@ export class AdminService {
 
   getOrders(): Observable<AdminOrderSummaryDto[]> {
     return this.http.get<AdminOrderSummaryDto[]>('/api/v1/admin/orders');
+  }
+
+  reviewOrderRefund(
+    vendorOrderId: string,
+    approve: boolean,
+    note?: string | null
+  ): Observable<MasterOrderDto> {
+    return this.http.post<MasterOrderDto>(`/api/v1/admin/orders/vendor-orders/${vendorOrderId}/refund-decision`, {
+      approve,
+      note: note?.trim() || null
+    });
   }
 
   getCoupons(): Observable<CouponDto[]> {

@@ -3,6 +3,11 @@
     {{ i18n.pick(config.config().announcementEn || '', config.config().announcementAr || '') }}
   </div>
 }
+@if (config.config().maintenanceModeEnabled) {
+  <div class="sc-maintenance-bar">
+    {{ i18n.pick('Scheduled Maintenance Active — Browsing remains available while checkout & signups are temporarily paused.', 'وضع الصيانة نشط حالياً — التصفح متاح بينما تم إيقاف الطلبات والتسجيل مؤقتاً.') }}
+  </div>
+}
 
 <header class="sc-navbar">
   <div class="sc-container sc-navbar-inner">

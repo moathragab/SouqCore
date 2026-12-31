@@ -32,7 +32,12 @@ public sealed record VendorOrderDto(
     string Currency,
     string? TrackingCode,
     DateTimeOffset UpdatedAtUtc,
-    IReadOnlyList<OrderItemDto> Items);
+    IReadOnlyList<OrderItemDto> Items,
+    RefundRequestStatus RefundRequestStatus = RefundRequestStatus.None,
+    string? RefundReason = null,
+    string? RefundReviewNote = null,
+    DateTimeOffset? RefundRequestedAtUtc = null,
+    DateTimeOffset? RefundReviewedAtUtc = null);
 
 public sealed record MasterOrderDto(
     Guid Id,
@@ -88,33 +93,41 @@ public sealed class CreateCheckoutValidator : AbstractValidator<CreateCheckoutCo
 
 internal static class OrderMapper
 {
+    public static VendorOrderDto MapSubOrder(VendorOrder v, VendorStore? store) =>
+        new(
+            v.Id,
+            v.SubOrderNumber,
+            v.VendorStoreId,
+            store?.NameEn ?? "Vendor",
+            store?.NameAr ?? "متجر",
+            v.Status,
+            v.SubtotalAmount.Amount,
+            v.PlatformFeeAmount.Amount,
+            v.VendorNetAmount.Amount,
+            v.SubtotalAmount.Currency,
+            v.TrackingCode,
+            v.UpdatedAtUtc,
+            v.Items.Select(i => new OrderItemDto(
+                i.ProductId,
+                i.SkuSnapshot,
+                i.ProductNameEnSnapshot,
+                i.ProductNameArSnapshot,
+                i.Quantity,
+                i.UnitPrice.Amount,
+                i.LineTotal.Amount)).ToList(),
+            v.RefundRequestStatus,
+            v.RefundReason,
+            v.RefundReviewNote,
+            v.RefundRequestedAtUtc,
+            v.RefundReviewedAtUtc);
+
     public static MasterOrderDto Map(MasterOrder order, IReadOnlyDictionary<Guid, VendorStore> storeMap)
     {
         var subDtos = order.VendorOrders
             .Select(v =>
             {
                 storeMap.TryGetValue(v.VendorStoreId, out var store);
-                return new VendorOrderDto(
-                    v.Id,
-                    v.SubOrderNumber,
-                    v.VendorStoreId,
-                    store?.NameEn ?? "Vendor",
-                    store?.NameAr ?? "متجر",
-                    v.Status,
-                    v.SubtotalAmount.Amount,
-                    v.PlatformFeeAmount.Amount,
-                    v.VendorNetAmount.Amount,
-                    v.SubtotalAmount.Currency,
-                    v.TrackingCode,
-                    v.UpdatedAtUtc,
-                    v.Items.Select(i => new OrderItemDto(
-                        i.ProductId,
-                        i.SkuSnapshot,
-                        i.ProductNameEnSnapshot,
-                        i.ProductNameArSnapshot,
-                        i.Quantity,
-                        i.UnitPrice.Amount,
-                        i.LineTotal.Amount)).ToList());
+                return MapSubOrder(v, store);
             })
             .ToList();
 
@@ -1112,43 +1125,31 @@ internal sealed class GetMyOrdersHandler(
     }
 }
 
-public sealed record RequestVendorOrderRefundCommand(Guid VendorOrderId) : ICommand<MasterOrderDto>;
+public sealed record RefundDecisionRequest(bool Approve, string? Note = null);
 
-internal sealed class RequestVendorOrderRefundHandler(
-    ICurrentUserService currentUser,
-    IOrderRepository orders,
-    IVendorStoreRepository stores,
-    IInventoryRepository inventories,
-    ILedgerRepository ledger,
-    IReliabilityRepository reliability,
-    IStripeGateway stripeGateway,
-    IRealtimeNotifier realtimeNotifier,
-    IUnitOfWork unitOfWork,
-    IClock clock,
-    IPaymobGateway? paymobGateway = null,
-    INotificationRepository? notifications = null) : ICommandHandler<RequestVendorOrderRefundCommand, MasterOrderDto>
+public sealed record RequestVendorOrderRefundCommand(Guid VendorOrderId, string? Reason = null) : ICommand<MasterOrderDto>;
+
+public sealed record ReviewVendorOrderRefundCommand(Guid VendorOrderId, bool Approve, string? Note = null) : ICommand<MasterOrderDto>;
+
+internal static class RefundExecutionHelper
 {
-    public async Task<MasterOrderDto> HandleAsync(RequestVendorOrderRefundCommand command, CancellationToken ct)
+    public static async Task<MasterOrderDto> ExecuteImmediateRefundSettlementAsync(
+        MasterOrder order,
+        VendorOrder subOrder,
+        bool shouldRestock,
+        decimal refundableCustomerAmount,
+        DateTimeOffset now,
+        IVendorStoreRepository stores,
+        IInventoryRepository inventories,
+        ILedgerRepository ledger,
+        IReliabilityRepository reliability,
+        IStripeGateway stripeGateway,
+        IPaymobGateway? paymobGateway,
+        INotificationRepository? notifications,
+        IRealtimeNotifier realtimeNotifier,
+        IUnitOfWork unitOfWork,
+        CancellationToken ct)
     {
-        currentUser.RequireRole(UserRole.Customer, UserRole.Admin);
-        var actorId = currentUser.RequireUserId();
-
-        var order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
-            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
-
-        if (currentUser.Role == UserRole.Customer && order.CustomerId != actorId)
-        {
-            throw new ForbiddenAppException("ORDER_OWNERSHIP_DENIED", "You can only refund your own orders.");
-        }
-
-        var targetSub = order.VendorOrders.FirstOrDefault(v => v.Id == command.VendorOrderId)
-            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Vendor sub-order not found.");
-        var shouldRestock = targetSub.Status is VendorOrderStatus.Paid or VendorOrderStatus.Processing;
-
-        var now = clock.UtcNow;
-        var refundableCustomerAmount = order.CalculateRefundableCustomerAmount(command.VendorOrderId);
-        var subOrder = order.RefundVendorOrder(command.VendorOrderId, now);
-
         string refundRef;
         if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId) &&
             order.StripePaymentIntentId.StartsWith("paymob:", StringComparison.OrdinalIgnoreCase))
@@ -1241,9 +1242,284 @@ internal sealed class RequestVendorOrderRefundHandler(
             subOrder.Status,
             ct);
 
+        await realtimeNotifier.NotifyMasterOrderUpdatedAsync(
+            order.CustomerId,
+            order.Id,
+            order.OrderNumber,
+            order.Status,
+            ct);
+
         foreach (var note in refundNotes)
         {
             await realtimeNotifier.NotifyUserNotificationAsync(note.UserId, note.Id, note.TitleEn, note.TitleAr, ct);
+        }
+
+        return OrderMapper.Map(order, storeMap);
+    }
+}
+
+internal sealed class RequestVendorOrderRefundHandler(
+    ICurrentUserService currentUser,
+    IOrderRepository orders,
+    IVendorStoreRepository stores,
+    IInventoryRepository inventories,
+    ILedgerRepository ledger,
+    IReliabilityRepository reliability,
+    IStripeGateway stripeGateway,
+    IRealtimeNotifier realtimeNotifier,
+    IUnitOfWork unitOfWork,
+    IClock clock,
+    IPaymobGateway? paymobGateway = null,
+    INotificationRepository? notifications = null,
+    IUserRepository? users = null) : ICommandHandler<RequestVendorOrderRefundCommand, MasterOrderDto>
+{
+    public async Task<MasterOrderDto> HandleAsync(RequestVendorOrderRefundCommand command, CancellationToken ct)
+    {
+        currentUser.RequireRole(UserRole.Customer, UserRole.Admin);
+        var actorId = currentUser.RequireUserId();
+
+        var order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
+
+        if (currentUser.Role == UserRole.Customer && order.CustomerId != actorId)
+        {
+            throw new ForbiddenAppException("ORDER_OWNERSHIP_DENIED", "You can only refund your own orders.");
+        }
+
+        var targetSub = order.VendorOrders.FirstOrDefault(v => v.Id == command.VendorOrderId)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Vendor sub-order not found.");
+
+        var now = clock.UtcNow;
+
+        // Post-fulfillment orders (Shipped / Delivered) require Vendor or Admin approval before refunding.
+        if (currentUser.Role == UserRole.Customer &&
+            targetSub.Status is VendorOrderStatus.Shipped or VendorOrderStatus.Delivered)
+        {
+            var pendingSub = order.SubmitVendorOrderRefundRequest(command.VendorOrderId, command.Reason, now);
+            var storeMap = (await stores.ListAllAsync(null, ct)).ToDictionary(s => s.Id);
+            var reasonSuffixEn = string.IsNullOrWhiteSpace(pendingSub.RefundReason) ? string.Empty : $" Reason: {pendingSub.RefundReason}";
+            var reasonSuffixAr = string.IsNullOrWhiteSpace(pendingSub.RefundReason) ? string.Empty : $" السبب: {pendingSub.RefundReason}";
+
+            var createdNotes = new List<UserNotification>();
+            await unitOfWork.ExecuteInTransactionAsync(async token =>
+            {
+                await reliability.AddOutboxMessageAsync(
+                    OutboxMessage.Create(
+                        "VendorOrderRefundRequested",
+                        JsonSerializer.Serialize(new { MasterOrderId = order.Id, VendorOrderId = pendingSub.Id, pendingSub.SubOrderNumber, pendingSub.RefundReason }),
+                        now),
+                    token);
+
+                if (notifications is not null)
+                {
+                    var custNote = UserNotification.Create(
+                        order.CustomerId,
+                        $"Refund Request Sent · {pendingSub.SubOrderNumber}",
+                        $"تم إرسال طلب الاسترداد · {pendingSub.SubOrderNumber}",
+                        $"Your refund request for shipped/prepared sub-order {pendingSub.SubOrderNumber} is awaiting vendor or admin approval.{reasonSuffixEn}",
+                        $"طلب الاسترداد للطلب الفرعي {pendingSub.SubOrderNumber} بانتظار موافقة التاجر أو الإدارة.{reasonSuffixAr}",
+                        NotificationCategory.Payment,
+                        "/orders",
+                        now);
+                    await notifications.AddAsync(custNote, token);
+                    createdNotes.Add(custNote);
+
+                    if (storeMap.TryGetValue(pendingSub.VendorStoreId, out var vs))
+                    {
+                        var vendNote = UserNotification.Create(
+                            vs.OwnerUserId,
+                            $"Refund Approval Needed · {pendingSub.SubOrderNumber}",
+                            $"مطلوب موافقة استرداد · {pendingSub.SubOrderNumber}",
+                            $"Customer requested a refund on {pendingSub.SubOrderNumber} (${pendingSub.SubtotalAmount.Amount:0.00}).{reasonSuffixEn}",
+                            $"طلب المستهلك استرداد الطلب {pendingSub.SubOrderNumber} بمبلغ ${pendingSub.SubtotalAmount.Amount:0.00}.{reasonSuffixAr}",
+                            NotificationCategory.Payment,
+                            "/vendor",
+                            now);
+                        await notifications.AddAsync(vendNote, token);
+                        createdNotes.Add(vendNote);
+                    }
+
+                    if (users is not null)
+                    {
+                        var admins = (await users.ListAllAsync(token)).Where(u => u.IsActive && u.Role == UserRole.Admin);
+                        foreach (var adminUser in admins)
+                        {
+                            var admNote = UserNotification.Create(
+                                adminUser.Id,
+                                $"Refund Approval Needed · {pendingSub.SubOrderNumber}",
+                                $"مطلوب مراجعة استرداد · {pendingSub.SubOrderNumber}",
+                                $"Refund review pending on {pendingSub.SubOrderNumber} (${pendingSub.SubtotalAmount.Amount:0.00}).{reasonSuffixEn}",
+                                $"طلب استرداد بانتظار المراجعة للطلب {pendingSub.SubOrderNumber} بمبلغ ${pendingSub.SubtotalAmount.Amount:0.00}.{reasonSuffixAr}",
+                                NotificationCategory.Payment,
+                                "/admin",
+                                now);
+                            await notifications.AddAsync(admNote, token);
+                            createdNotes.Add(admNote);
+                        }
+                    }
+                }
+
+                await unitOfWork.SaveChangesAsync(token);
+                return true;
+            }, ct);
+
+            await realtimeNotifier.NotifyVendorOrderUpdatedAsync(
+                order.CustomerId,
+                pendingSub.VendorStoreId,
+                pendingSub.Id,
+                pendingSub.SubOrderNumber,
+                pendingSub.Status,
+                ct);
+
+            await realtimeNotifier.NotifyMasterOrderUpdatedAsync(
+                order.CustomerId,
+                order.Id,
+                order.OrderNumber,
+                order.Status,
+                ct);
+
+            foreach (var note in createdNotes)
+            {
+                await realtimeNotifier.NotifyUserNotificationAsync(note.UserId, note.Id, note.TitleEn, note.TitleAr, ct);
+            }
+
+            return OrderMapper.Map(order, storeMap);
+        }
+
+        // Pre-shipment (Paid / Processing) or Admin override: immediate refund without waiting for approval.
+        var shouldRestock = targetSub.Status is VendorOrderStatus.Paid or VendorOrderStatus.Processing;
+        var refundableCustomerAmount = order.CalculateRefundableCustomerAmount(command.VendorOrderId);
+        var subOrder = order.RefundVendorOrder(command.VendorOrderId, now, command.Reason);
+
+        return await RefundExecutionHelper.ExecuteImmediateRefundSettlementAsync(
+            order,
+            subOrder,
+            shouldRestock,
+            refundableCustomerAmount,
+            now,
+            stores,
+            inventories,
+            ledger,
+            reliability,
+            stripeGateway,
+            paymobGateway,
+            notifications,
+            realtimeNotifier,
+            unitOfWork,
+            ct);
+    }
+}
+
+internal sealed class ReviewVendorOrderRefundHandler(
+    ICurrentUserService currentUser,
+    IOrderRepository orders,
+    IVendorStoreRepository stores,
+    IInventoryRepository inventories,
+    ILedgerRepository ledger,
+    IReliabilityRepository reliability,
+    IStripeGateway stripeGateway,
+    IRealtimeNotifier realtimeNotifier,
+    IUnitOfWork unitOfWork,
+    IClock clock,
+    IPaymobGateway? paymobGateway = null,
+    INotificationRepository? notifications = null) : ICommandHandler<ReviewVendorOrderRefundCommand, MasterOrderDto>
+{
+    public async Task<MasterOrderDto> HandleAsync(ReviewVendorOrderRefundCommand command, CancellationToken ct)
+    {
+        currentUser.RequireRole(UserRole.Vendor, UserRole.Admin);
+
+        var order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
+
+        var targetSub = order.VendorOrders.FirstOrDefault(v => v.Id == command.VendorOrderId)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Vendor sub-order not found.");
+
+        if (currentUser.Role == UserRole.Vendor)
+        {
+            var vendorStoreId = currentUser.RequireVendorStoreId();
+            if (targetSub.VendorStoreId != vendorStoreId)
+            {
+                throw new ForbiddenAppException(
+                    "VENDOR_OWNERSHIP_DENIED",
+                    $"Sub-order '{targetSub.SubOrderNumber}' does not belong to vendor '{vendorStoreId}'.");
+            }
+        }
+
+        var now = clock.UtcNow;
+        var shouldRestock = targetSub.Status is VendorOrderStatus.Paid or VendorOrderStatus.Processing;
+        var refundableCustomerAmount = command.Approve ? order.CalculateRefundableCustomerAmount(command.VendorOrderId) : 0m;
+        var subOrder = order.ReviewVendorOrderRefund(command.VendorOrderId, command.Approve, command.Note, now);
+
+        if (command.Approve)
+        {
+            return await RefundExecutionHelper.ExecuteImmediateRefundSettlementAsync(
+                order,
+                subOrder,
+                shouldRestock,
+                refundableCustomerAmount,
+                now,
+                stores,
+                inventories,
+                ledger,
+                reliability,
+                stripeGateway,
+                paymobGateway,
+                notifications,
+                realtimeNotifier,
+                unitOfWork,
+                ct);
+        }
+
+        var storeMap = (await stores.ListAllAsync(null, ct)).ToDictionary(s => s.Id);
+        var noteTextEn = string.IsNullOrWhiteSpace(subOrder.RefundReviewNote) ? string.Empty : $" Note: {subOrder.RefundReviewNote}";
+        var noteTextAr = string.IsNullOrWhiteSpace(subOrder.RefundReviewNote) ? string.Empty : $" ملاحظة: {subOrder.RefundReviewNote}";
+
+        UserNotification? customerNote = null;
+        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        {
+            await reliability.AddOutboxMessageAsync(
+                OutboxMessage.Create(
+                    "VendorOrderRefundRejected",
+                    JsonSerializer.Serialize(new { MasterOrderId = order.Id, VendorOrderId = subOrder.Id, subOrder.SubOrderNumber, subOrder.RefundReviewNote }),
+                    now),
+                token);
+
+            if (notifications is not null)
+            {
+                customerNote = UserNotification.Create(
+                    order.CustomerId,
+                    $"Refund Request Declined · {subOrder.SubOrderNumber}",
+                    $"تم رفض طلب الاسترداد · {subOrder.SubOrderNumber}",
+                    $"Your refund request for sub-order {subOrder.SubOrderNumber} was declined.{noteTextEn}",
+                    $"تم رفض طلب الاسترداد للطلب الفرعي {subOrder.SubOrderNumber}.{noteTextAr}",
+                    NotificationCategory.Payment,
+                    "/orders",
+                    now);
+                await notifications.AddAsync(customerNote, token);
+            }
+
+            await unitOfWork.SaveChangesAsync(token);
+            return true;
+        }, ct);
+
+        await realtimeNotifier.NotifyVendorOrderUpdatedAsync(
+            order.CustomerId,
+            subOrder.VendorStoreId,
+            subOrder.Id,
+            subOrder.SubOrderNumber,
+            subOrder.Status,
+            ct);
+
+        await realtimeNotifier.NotifyMasterOrderUpdatedAsync(
+            order.CustomerId,
+            order.Id,
+            order.OrderNumber,
+            order.Status,
+            ct);
+
+        if (customerNote is not null)
+        {
+            await realtimeNotifier.NotifyUserNotificationAsync(customerNote.UserId, customerNote.Id, customerNote.TitleEn, customerNote.TitleAr, ct);
         }
 
         return OrderMapper.Map(order, storeMap);

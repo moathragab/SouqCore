@@ -126,6 +126,20 @@ public sealed class VendorStudioController(
         return Ok(updated);
     }
 
+    [HttpPost("orders/{vendorOrderId:guid}/refund-decision")]
+    [ProducesResponseType<MasterOrderDto>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<MasterOrderDto>> ReviewOrderRefund(
+        Guid vendorOrderId,
+        [FromBody] RefundDecisionRequest request,
+        CancellationToken ct)
+    {
+        var updated = await dispatcher.SendCommandAsync(
+            new ReviewVendorOrderRefundCommand(vendorOrderId, request.Approve, request.Note),
+            ct);
+
+        return Ok(updated);
+    }
+
     [HttpPut("settings")]
     [ProducesResponseType<VendorSummaryDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<VendorSummaryDto>> UpdateStoreSettings(

@@ -118,4 +118,8 @@ public interface IRealtimeNotifier
     Task NotifyVendorOrderUpdatedAsync(Guid customerId, Guid vendorStoreId, Guid vendorOrderId, string subOrderNumber, VendorOrderStatus status, CancellationToken ct);
     Task NotifyLowStockAsync(Guid vendorStoreId, Guid productId, string sku, int availableQuantity, CancellationToken ct);
     Task NotifyUserNotificationAsync(Guid userId, Guid notificationId, string titleEn, string titleAr, CancellationToken ct);
+    Task NotifyPublicConfigUpdatedAsync(string source, CancellationToken ct);
+    Task NotifyCatalogUpdatedAsync(string scope, Guid? entityId, CancellationToken ct);
+    Task NotifyProductReviewsUpdatedAsync(Guid productId, CancellationToken ct);
+    Task NotifySystemAnnouncementAsync(string titleEn, string titleAr, string messageEn, string messageAr, string severity, CancellationToken ct);
 }

@@ -89,17 +89,47 @@
                     <span [class]="statusClass(sub.status)">
                       {{ i18n.statusLabel(sub.status) }}
                     </span>
+                    @if (sub.refundRequestStatus === 'PendingApproval') {
+                      <span class="sc-badge sc-badge-warning">
+                        {{ i18n.pick('Refund Pending Approval', 'استرداد بانتظار الموافقة') }}
+                      </span>
+                    } @else if (sub.refundRequestStatus === 'Rejected') {
+                      <span class="sc-badge sc-badge-danger">
+                        {{ i18n.pick('Refund Declined', 'تم رفض طلب الاسترداد') }}
+                      </span>
+                    }
                     @if (canRefund(sub)) {
+                      @if (requiresRefundApproval(sub)) {
+                        <input
+                          type="text"
+                          class="sc-input sc-input-sm"
+                          [(ngModel)]="refundReasonDrafts[sub.id]"
+                          [placeholder]="i18n.pick('Reason (optional)', 'سبب الاسترداد (اختياري)')" />
+                      }
                       <button
                         type="button"
                         class="sc-btn sc-btn-outline sc-btn-sm"
                         [disabled]="busyOrderId() === sub.id"
-                        (click)="refundSubOrder(sub.id)">
-                        {{ i18n.t().refundSubOrder }}
+                        (click)="refundSubOrder(sub)">
+                        {{
+                          requiresRefundApproval(sub)
+                            ? i18n.pick('Request Refund (Approval)', 'طلب استرداد بموافقة')
+                            : i18n.pick('Instant Refund', 'استرداد فوري')
+                        }}
                       </button>
                     }
                   </div>
                 </div>
+                @if (sub.refundReason || sub.refundReviewNote) {
+                  <small class="sc-muted-text sc-mb-xs" style="display:block; margin-top:4px;">
+                    @if (sub.refundReason) {
+                      <span>{{ i18n.pick('Reason', 'السبب') }}: {{ sub.refundReason }}</span>
+                    }
+                    @if (sub.refundReviewNote) {
+                      <span> · {{ i18n.pick('Review note', 'ملاحظة المراجعة') }}: {{ sub.refundReviewNote }}</span>
+                    }
+                  </small>
+                }
 
                 <div class="sc-suborder-items">
                   @for (line of sub.items; track line.productId) {

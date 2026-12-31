@@ -97,4 +97,67 @@ internal sealed class SignalRRealtimeNotifier(
             .Group(SouqCoreHub.UserGroup(userId))
             .SendAsync("NotificationReceived", payload, ct);
     }
+
+    public async Task NotifyPublicConfigUpdatedAsync(string source, CancellationToken ct)
+    {
+        var payload = new
+        {
+            source,
+            updatedAtUtc = clock.UtcNow
+        };
+
+        await hubContext.Clients
+            .Group(SouqCoreHub.PublicGroup)
+            .SendAsync("PublicConfigUpdated", payload, ct);
+    }
+
+    public async Task NotifyCatalogUpdatedAsync(string scope, Guid? entityId, CancellationToken ct)
+    {
+        var payload = new
+        {
+            scope,
+            entityId,
+            updatedAtUtc = clock.UtcNow
+        };
+
+        await hubContext.Clients
+            .Group(SouqCoreHub.PublicGroup)
+            .SendAsync("CatalogUpdated", payload, ct);
+    }
+
+    public async Task NotifyProductReviewsUpdatedAsync(Guid productId, CancellationToken ct)
+    {
+        var payload = new
+        {
+            productId,
+            updatedAtUtc = clock.UtcNow
+        };
+
+        await hubContext.Clients
+            .Group(SouqCoreHub.PublicGroup)
+            .SendAsync("ProductReviewsUpdated", payload, ct);
+    }
+
+    public async Task NotifySystemAnnouncementAsync(
+        string titleEn,
+        string titleAr,
+        string messageEn,
+        string messageAr,
+        string severity,
+        CancellationToken ct)
+    {
+        var payload = new
+        {
+            titleEn,
+            titleAr,
+            messageEn,
+            messageAr,
+            severity,
+            createdAtUtc = clock.UtcNow
+        };
+
+        await hubContext.Clients
+            .Group(SouqCoreHub.PublicGroup)
+            .SendAsync("SystemAnnouncement", payload, ct);
+    }
 }

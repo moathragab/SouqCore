@@ -76,25 +76,20 @@ class SouqCoreRealtimeClient {
   Future<void> _connect() async {
     if (_disposed || !_active) return;
     final token = accessTokenProvider();
-    if (token == null || token.isEmpty) {
-      _setConnected(false);
-      return;
-    }
+    final hasToken = token != null && token.isNotEmpty;
 
     _teardownChannel();
 
     try {
       final base = baseUrlProvider();
       final negUri = Uri.parse('$base/hubs/souqcore/negotiate?negotiateVersion=1');
-      final negRes = await _http.post(
-        negUri,
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      ).timeout(const Duration(seconds: 8));
+      final negHeaders = <String, String>{'Accept': 'application/json'};
+      if (hasToken) {
+        negHeaders['Authorization'] = 'Bearer $token';
+      }
+      final negRes = await _http.post(negUri, headers: negHeaders).timeout(const Duration(seconds: 8));
 
-      if (negRes.statusCode == 401 || negRes.statusCode == 403) {
+      if (hasToken && (negRes.statusCode == 401 || negRes.statusCode == 403)) {
         _active = false;
         _setConnected(false);
         return;
@@ -114,13 +109,14 @@ class SouqCoreRealtimeClient {
 
       final parsed = Uri.parse(base);
       final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+      final wsParams = <String, String>{'id': connToken};
+      if (hasToken) {
+        wsParams['access_token'] = token;
+      }
       final wsUri = parsed.replace(
         scheme: wsScheme,
         path: '/hubs/souqcore',
-        queryParameters: {
-          'id': connToken,
-          'access_token': token,
-        },
+        queryParameters: wsParams,
       );
 
       final channel = WebSocketChannel.connect(wsUri);

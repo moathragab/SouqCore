@@ -1,10 +1,11 @@
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { ControlPlaneSnapshotDto, PlatformSettingsDto, RedisProbeResult } from '../../core/models/api.models';
 import { ConfigService } from '../../core/services/config.service';
 import { ControlPlaneService } from '../../core/services/control-plane.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 import { ToastService } from '../../core/services/toast.service';
 
 @Component({
@@ -18,6 +19,7 @@ export class SystemControlPage implements OnInit, OnDestroy {
   readonly i18n = inject(I18nService);
   private readonly control = inject(ControlPlaneService);
   private readonly config = inject(ConfigService);
+  private readonly realtime = inject(RealtimeService);
   private readonly toast = inject(ToastService);
 
   readonly activeTab = signal<'topology' | 'switches' | 'data' | 'traffic' | 'integrations'>('topology');
@@ -53,6 +55,24 @@ export class SystemControlPage implements OnInit, OnDestroy {
   broadcastMsgEn = '';
   broadcastMsgAr = '';
   broadcastScope = 'All';
+
+  private lastMasterEvt = this.realtime.lastMasterEvent();
+  private lastVendorEvt = this.realtime.lastVendorOrderEvent();
+  private lastCfgPulse = this.realtime.publicConfigPulse();
+
+  constructor() {
+    effect(() => {
+      const m = this.realtime.lastMasterEvent();
+      const v = this.realtime.lastVendorOrderEvent();
+      const cfg = this.realtime.publicConfigPulse();
+      if (m !== this.lastMasterEvt || v !== this.lastVendorEvt || cfg !== this.lastCfgPulse) {
+        this.lastMasterEvt = m;
+        this.lastVendorEvt = v;
+        this.lastCfgPulse = cfg;
+        this.loadSnapshot(false);
+      }
+    });
+  }
 
   ngOnInit(): void {
     this.loadSnapshot();

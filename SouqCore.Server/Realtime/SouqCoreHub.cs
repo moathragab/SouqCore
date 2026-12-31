@@ -16,15 +16,16 @@ public sealed record HubConnectionSnapshot(
     DateTimeOffset ConnectedAtUtc);
 
 /// <summary>
-/// Authenticated SignalR hub assigning connections exclusively to server-verified customer, vendor, or admin groups.
+/// SignalR hub broadcasting public storefront/control-plane updates as well as server-verified customer, vendor, and admin updates.
 /// </summary>
-[Authorize]
+[AllowAnonymous]
 public sealed class SouqCoreHub(IUserRepository users) : Hub
 {
     private static readonly ConcurrentDictionary<string, HubConnectionSnapshot> ActiveConnections = new();
 
     public const string HubPath = "/hubs/souqcore";
 
+    public const string PublicGroup = "public";
     public static string UserGroup(Guid userId) => $"user:{userId}";
     public static string CustomerGroup(Guid customerId) => $"customer:{customerId}";
     public static string VendorGroup(Guid vendorStoreId) => $"vendor:{vendorStoreId}";
@@ -35,6 +36,8 @@ public sealed class SouqCoreHub(IUserRepository users) : Hub
 
     public override async Task OnConnectedAsync()
     {
+        await Groups.AddToGroupAsync(Context.ConnectionId, PublicGroup);
+
         var user = Context.User;
         if (user?.Identity?.IsAuthenticated == true)
         {

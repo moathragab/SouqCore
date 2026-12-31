@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using SouqCore.Application.Features.Account;
 using SouqCore.Application.Features.Admin;
@@ -306,5 +307,234 @@ public sealed class SecurityAndFinancialAuditTests(SouqCoreApiFactory factory)
         Assert.True(SouqCore.Server.Security.DevLocalhostHangfireAuthorizationFilter.IsLoopbackAddress(System.Net.IPAddress.Loopback.MapToIPv6()));
         Assert.False(SouqCore.Server.Security.DevLocalhostHangfireAuthorizationFilter.IsLoopbackAddress(System.Net.IPAddress.Parse("192.168.1.55")));
         Assert.False(SouqCore.Server.Security.DevLocalhostHangfireAuthorizationFilter.IsLoopbackAddress(null));
+    }
+
+    [Fact]
+    public async Task MobilePaymobReturnUrls_And_PublicGuestSignalR_Work_EndToEnd()
+    {
+        using var publicClient = factory.CreateClient();
+        using var adminClient = factory.CreateClient();
+        using var customerClient = factory.CreateClient();
+
+        var adminSession = (await (await adminClient.PostAsJsonAsync(
+            "/api/v1/auth/login",
+            new LoginCommand("admin@souqcore.dev", "Admin123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminSession.Tokens.AccessToken);
+
+        var custSession = (await (await customerClient.PostAsJsonAsync(
+            "/api/v1/auth/login",
+            new LoginCommand("customer@souqcore.dev", "Customer123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        customerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", custSession.Tokens.AccessToken);
+
+        var catalog = await customerClient.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/v1/catalog/products", JsonOptions);
+        var prod = catalog!.Items.First();
+
+        // 1. Mobile WebView virtual HTTPS callback + Flutter Web loopback callback must pass ReturnUrl validation
+        foreach (var validReturnUrl in new[] { "https://souqcore.local/paymob-callback", "http://127.0.0.1:4300/?paymob_return=1" })
+        {
+            var resp = await customerClient.PostAsJsonAsync(
+                "/api/v1/orders/checkout",
+                new OrdersController.CreateCheckoutRequest(
+                    "Cairo",
+                    "10 Nile St",
+                    $"mob-ret-{Guid.NewGuid():N}",
+                    [new CheckoutLineRequest(prod.Id, 1)],
+                    "Simulation",
+                    ReturnUrl: validReturnUrl),
+                JsonOptions);
+            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+            var co = (await resp.Content.ReadFromJsonAsync<CheckoutResponse>(JsonOptions))!;
+            await customerClient.PostAsync($"/api/v1/orders/{co.Order.Id}/cancel", null);
+        }
+
+        // 2. Unauthenticated Guest SignalR client receives PublicConfigUpdated + SystemAnnouncement in real time
+        var configTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var announceTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var guestHub = new HubConnectionBuilder()
+            .WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/souqcore"), opts =>
+            {
+                opts.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+            })
+            .Build();
+
+        guestHub.On<JsonElement>("PublicConfigUpdated", payload =>
+            configTcs.TrySetResult(payload.GetProperty("source").GetString() ?? ""));
+        guestHub.On<JsonElement>("SystemAnnouncement", payload =>
+            announceTcs.TrySetResult(payload.GetProperty("titleEn").GetString() ?? ""));
+
+        await guestHub.StartAsync();
+
+        var original = (await adminClient.GetFromJsonAsync<PlatformSettingsDto>("/api/v1/admin/settings", JsonOptions))!;
+        try
+        {
+            var swResp = await adminClient.PutAsJsonAsync(
+                "/api/v1/control-plane/switches",
+                new UpdatePlatformSettingsCommand(
+                    original.DefaultCommissionRate, original.ReservationTimeoutMinutes, original.UsdToEgpRate,
+                    original.SupportEmail, original.AnnouncementEn, original.AnnouncementAr, original.AnnouncementEnabled,
+                    original.MaintenanceModeEnabled, original.RegistrationOpen, original.ReviewsEnabled,
+                    original.PromoCodesEnabled, original.PaymobCheckoutEnabled, original.CardSandboxEnabled),
+                JsonOptions);
+            swResp.EnsureSuccessStatusCode();
+
+            var bcResp = await adminClient.PostAsJsonAsync(
+                "/api/v1/control-plane/broadcast",
+                new SouqCore.Server.Controllers.v1.SystemControlController.BroadcastRequest(
+                    "Flash Notice", "تنبيه عاجل", "Live broadcast works!", "البث اللحظي يعمل!", "All"),
+                JsonOptions);
+            bcResp.EnsureSuccessStatusCode();
+
+            Assert.Equal("platform-settings", await configTcs.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal("Flash Notice", await announceTcs.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            await adminClient.PutAsJsonAsync(
+                "/api/v1/admin/settings",
+                new UpdatePlatformSettingsCommand(
+                    original.DefaultCommissionRate, original.ReservationTimeoutMinutes, original.UsdToEgpRate,
+                    original.SupportEmail, original.AnnouncementEn, original.AnnouncementAr, original.AnnouncementEnabled,
+                    original.MaintenanceModeEnabled, original.RegistrationOpen, original.ReviewsEnabled,
+                    original.PromoCodesEnabled, original.PaymobCheckoutEnabled, original.CardSandboxEnabled),
+                JsonOptions);
+        }
+    }
+
+    [Fact]
+    public async Task TwoStageRefund_Allows_Instant_On_Processing_And_Requires_Approval_After_Shipped()
+    {
+        using var publicClient = factory.CreateClient();
+        using var customerClient = factory.CreateClient();
+        using var ownerVendorClient = factory.CreateClient();
+        using var otherVendorClient = factory.CreateClient();
+
+        var custSession = (await (await customerClient.PostAsJsonAsync(
+            "/api/v1/auth/login",
+            new LoginCommand("customer@souqcore.dev", "Customer123!"),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        customerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", custSession.Tokens.AccessToken);
+
+        var demoAccounts = (await publicClient.GetFromJsonAsync<List<DemoAccountDto>>("/api/v1/auth/demo-accounts", JsonOptions))!;
+        var approvedVendors = (await publicClient.GetFromJsonAsync<List<VendorSummaryDto>>("/api/v1/catalog/vendors", JsonOptions))!;
+        var catalog = (await publicClient.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/v1/catalog/products", JsonOptions))!;
+        var prod = catalog.Items.First();
+
+        var prodVendor = approvedVendors.First(v => v.Id == prod.VendorStoreId);
+        var otherVendor = approvedVendors.First(v => v.Id != prod.VendorStoreId);
+
+        var ownerAcc = demoAccounts.First(a => a.Role == UserRole.Vendor && a.VendorSlug == prodVendor.Slug);
+        var otherAcc = demoAccounts.First(a => a.Role == UserRole.Vendor && a.VendorSlug == otherVendor.Slug);
+
+        var ownerSession = (await (await ownerVendorClient.PostAsJsonAsync(
+            "/api/v1/auth/demo-login",
+            new DemoLoginCommand(UserRole.Vendor, ownerAcc.Email),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        ownerVendorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerSession.Tokens.AccessToken);
+
+        var otherSession = (await (await otherVendorClient.PostAsJsonAsync(
+            "/api/v1/auth/demo-login",
+            new DemoLoginCommand(UserRole.Vendor, otherAcc.Email),
+            JsonOptions)).Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions))!;
+        otherVendorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherSession.Tokens.AccessToken);
+
+        // Order A: Processing -> Immediate refund without vendor approval
+        var coA = (await (await customerClient.PostAsJsonAsync(
+            "/api/v1/orders/checkout",
+            new OrdersController.CreateCheckoutRequest(
+                "Cairo", "10 Nile St", $"ref-proc-{Guid.NewGuid():N}",
+                [new CheckoutLineRequest(prod.Id, 1)], "Simulation"),
+            JsonOptions)).Content.ReadFromJsonAsync<CheckoutResponse>(JsonOptions))!;
+        (await customerClient.PostAsJsonAsync(
+            $"/api/v1/orders/{coA.Order.Id}/simulate-payment",
+            new OrdersController.SimulatePaymentRequest(true),
+            JsonOptions)).EnsureSuccessStatusCode();
+
+        var subA = coA.Order.VendorOrders.Single();
+        (await ownerVendorClient.PatchAsJsonAsync(
+            $"/api/v1/vendor/orders/{subA.Id}/status",
+            new VendorStudioController.AdvanceVendorOrderStatusRequest(VendorOrderStatus.Processing),
+            JsonOptions)).EnsureSuccessStatusCode();
+
+        var instantResp = await customerClient.PostAsJsonAsync(
+            $"/api/v1/orders/vendor-orders/{subA.Id}/refund",
+            new OrdersController.RefundRequestBody("Changed my mind before shipping"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, instantResp.StatusCode);
+        var instantOrder = (await instantResp.Content.ReadFromJsonAsync<MasterOrderDto>(JsonOptions))!;
+        var instantSub = instantOrder.VendorOrders.Single(v => v.Id == subA.Id);
+        Assert.Equal(VendorOrderStatus.Refunded, instantSub.Status);
+        Assert.Equal(RefundRequestStatus.Approved, instantSub.RefundRequestStatus);
+
+        // Order B: Shipped -> Enters PendingApproval, Vendor 2 denied (403), Owner can Reject then Approve
+        var coB = (await (await customerClient.PostAsJsonAsync(
+            "/api/v1/orders/checkout",
+            new OrdersController.CreateCheckoutRequest(
+                "Cairo", "20 Nile St", $"ref-ship-{Guid.NewGuid():N}",
+                [new CheckoutLineRequest(prod.Id, 1)], "Simulation"),
+            JsonOptions)).Content.ReadFromJsonAsync<CheckoutResponse>(JsonOptions))!;
+        (await customerClient.PostAsJsonAsync(
+            $"/api/v1/orders/{coB.Order.Id}/simulate-payment",
+            new OrdersController.SimulatePaymentRequest(true),
+            JsonOptions)).EnsureSuccessStatusCode();
+
+        var subB = coB.Order.VendorOrders.Single();
+        (await ownerVendorClient.PatchAsJsonAsync(
+            $"/api/v1/vendor/orders/{subB.Id}/status",
+            new VendorStudioController.AdvanceVendorOrderStatusRequest(VendorOrderStatus.Processing),
+            JsonOptions)).EnsureSuccessStatusCode();
+        (await ownerVendorClient.PatchAsJsonAsync(
+            $"/api/v1/vendor/orders/{subB.Id}/status",
+            new VendorStudioController.AdvanceVendorOrderStatusRequest(VendorOrderStatus.Shipped, "TRK-REF-01"),
+            JsonOptions)).EnsureSuccessStatusCode();
+
+        var pendingResp = await customerClient.PostAsJsonAsync(
+            $"/api/v1/orders/vendor-orders/{subB.Id}/refund",
+            new OrdersController.RefundRequestBody("Packaging arrived dented"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, pendingResp.StatusCode);
+        var pendingOrder = (await pendingResp.Content.ReadFromJsonAsync<MasterOrderDto>(JsonOptions))!;
+        var pendingSub = pendingOrder.VendorOrders.Single(v => v.Id == subB.Id);
+        Assert.Equal(VendorOrderStatus.Shipped, pendingSub.Status);
+        Assert.Equal(RefundRequestStatus.PendingApproval, pendingSub.RefundRequestStatus);
+        Assert.Equal("Packaging arrived dented", pendingSub.RefundReason);
+
+        // Tenant isolation: another vendor cannot decide this refund
+        var crossVendorResp = await otherVendorClient.PostAsJsonAsync(
+            $"/api/v1/vendor/orders/{subB.Id}/refund-decision",
+            new RefundDecisionRequest(true, "Should be blocked"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, crossVendorResp.StatusCode);
+
+        // Owner rejects first
+        var rejectResp = await ownerVendorClient.PostAsJsonAsync(
+            $"/api/v1/vendor/orders/{subB.Id}/refund-decision",
+            new RefundDecisionRequest(false, "Need unboxing photo"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, rejectResp.StatusCode);
+        var rejectedOrder = (await rejectResp.Content.ReadFromJsonAsync<MasterOrderDto>(JsonOptions))!;
+        var rejectedSub = rejectedOrder.VendorOrders.Single(v => v.Id == subB.Id);
+        Assert.Equal(VendorOrderStatus.Shipped, rejectedSub.Status);
+        Assert.Equal(RefundRequestStatus.Rejected, rejectedSub.RefundRequestStatus);
+        Assert.Equal("Need unboxing photo", rejectedSub.RefundReviewNote);
+
+        // Customer re-requests, then owner approves -> executes refund & ledger reversal
+        (await customerClient.PostAsJsonAsync(
+            $"/api/v1/orders/vendor-orders/{subB.Id}/refund",
+            new OrdersController.RefundRequestBody("Photo attached via support"),
+            JsonOptions)).EnsureSuccessStatusCode();
+
+        var approveResp = await ownerVendorClient.PostAsJsonAsync(
+            $"/api/v1/vendor/orders/{subB.Id}/refund-decision",
+            new RefundDecisionRequest(true, "Approved after photo check"),
+            JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
+        var approvedOrder = (await approveResp.Content.ReadFromJsonAsync<MasterOrderDto>(JsonOptions))!;
+        var approvedSub = approvedOrder.VendorOrders.Single(v => v.Id == subB.Id);
+        Assert.Equal(VendorOrderStatus.Refunded, approvedSub.Status);
+        Assert.Equal(RefundRequestStatus.Approved, approvedSub.RefundRequestStatus);
+        Assert.Equal("Approved after photo check", approvedSub.RefundReviewNote);
     }
 }

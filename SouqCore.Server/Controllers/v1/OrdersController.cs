@@ -111,11 +111,16 @@ public sealed class OrdersController(
     [Authorize(Roles = $"{nameof(UserRole.Customer)},{nameof(UserRole.Admin)}")]
     [EnableRateLimiting("checkout")]
     [ProducesResponseType<MasterOrderDto>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<MasterOrderDto>> RefundVendorOrder(Guid vendorOrderId, CancellationToken ct)
+    public async Task<ActionResult<MasterOrderDto>> RefundVendorOrder(
+        Guid vendorOrderId,
+        [FromBody] RefundRequestBody? body = null,
+        CancellationToken ct = default)
     {
-        var order = await dispatcher.SendCommandAsync(new RequestVendorOrderRefundCommand(vendorOrderId), ct);
+        var order = await dispatcher.SendCommandAsync(new RequestVendorOrderRefundCommand(vendorOrderId, body?.Reason), ct);
         return Ok(order);
     }
+
+    public sealed record RefundRequestBody(string? Reason = null);
 
     private void ValidateReturnUrlIfPresent(string? returnUrl)
     {
@@ -132,9 +137,16 @@ public sealed class OrdersController(
             throw new DomainRuleViolationException("INVALID_RETURN_URL", "Return URL must be a valid HTTP/HTTPS URL.");
         }
 
+        // Virtual HTTPS callback intercepted directly inside Android/iOS Flutter WebView before navigation.
+        if (uri.Scheme == Uri.UriSchemeHttps &&
+            uri.Host.Equals("souqcore.local", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         var origin = $"{uri.Scheme}://{uri.Authority}";
         var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-            ?? ["https://localhost:4200", "http://localhost:4200"];
+            ?? ["https://localhost:4200", "http://localhost:4200", "http://127.0.0.1:4300", "http://localhost:4300"];
 
         if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
         {
@@ -144,7 +156,8 @@ public sealed class OrdersController(
         if (!hostEnvironment.IsProduction() &&
             (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
              uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-             uri.Host.Equals("10.0.2.2", StringComparison.OrdinalIgnoreCase)))
+             uri.Host.Equals("10.0.2.2", StringComparison.OrdinalIgnoreCase) ||
+             IsPrivateLanIp(uri.Host)))
         {
             return;
         }
@@ -156,5 +169,19 @@ public sealed class OrdersController(
         }
 
         throw new DomainRuleViolationException("INVALID_RETURN_URL", "Return URL origin is not permitted.");
+    }
+
+    private static bool IsPrivateLanIp(string host)
+    {
+        if (!System.Net.IPAddress.TryParse(host, out var ip) ||
+            ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        var b = ip.GetAddressBytes();
+        return b[0] == 10
+            || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+            || (b[0] == 192 && b[1] == 168);
     }
 }

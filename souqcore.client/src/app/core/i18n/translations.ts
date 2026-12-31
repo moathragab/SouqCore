@@ -746,6 +746,8 @@ export const STATUS_LABELS: Record<string, { en: string; ar: string }> = {
   Completed: { en: 'Completed', ar: 'مكتمل' },
   Cancelled: { en: 'Cancelled', ar: 'ملغي' },
   Refunded: { en: 'Refunded', ar: 'مسترد' },
+  PendingApproval: { en: 'Refund Pending', ar: 'استرداد قيد الموافقة' },
+  Rejected: { en: 'Declined', ar: 'مرفوض' },
   SaleCredit: { en: 'Sale Credit', ar: 'إيداع بيع' },
   PlatformFee: { en: 'Platform Fee', ar: 'عمولة منصة' },
   RefundReversal: { en: 'Refund Reversal', ar: 'عكس استرداد' },
@@ -812,6 +814,9 @@ export const ERROR_CODE_LABELS: Record<string, { en: string; ar: string }> = {
   IDEMPOTENCY_PAYLOAD_MISMATCH: { en: 'Duplicate request with different order details.', ar: 'تم إرسال طلب مكرر ببيانات مختلفة.' },
   COUPON_EXISTS: { en: 'A promo code with this name already exists.', ar: 'يوجد كود خصم بنفس الاسم مسبقاً.' },
   COUPON_CODE_REQUIRED: { en: 'Please enter a promo code.', ar: 'يرجى إدخال كود الخصم.' },
+  REFUND_ALREADY_PENDING: { en: 'A refund request is already awaiting approval for this sub-order.', ar: 'يوجد طلب استرداد بانتظار الموافقة بالفعل لهذا الطلب.' },
+  REFUND_REQUEST_NOT_PENDING: { en: 'There is no pending refund approval request on this sub-order.', ar: 'لا يوجد طلب استرداد معلق لهذا الطلب.' },
+  REFUND_APPROVAL_NOT_REQUIRED: { en: 'Orders before shipment can be refunded immediately without approval.', ar: 'الطلبات قبل الشحن تسترد فوراً بدون الحاجة لموافقة.' },
   BAD_REQUEST: { en: 'The request could not be processed. Check your input.', ar: 'تعذر معالجة الطلب، يرجى التحقق من البيانات.' },
   INTERNAL_ERROR: { en: 'A temporary server error occurred. Please try again.', ar: 'حدث خطأ مؤقت في الخادم، يرجى المحاولة مجدداً.' }
 };
