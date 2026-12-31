@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import '../core/app_state.dart';
 import '../core/models.dart';
@@ -342,12 +343,25 @@ class SouqCachedImage extends StatelessWidget {
     this.fallbackLabel = 'SC',
   });
 
+  String _effectiveUrl() {
+    if (!kIsWeb || resolvedUrl.isEmpty) return resolvedUrl;
+    final uri = Uri.tryParse(resolvedUrl);
+    if (uri == null ||
+        (!uri.path.startsWith('/images/') && !uri.path.startsWith('/uploads/'))) {
+      return resolvedUrl;
+    }
+    if (uri.queryParameters.containsKey('v')) return resolvedUrl;
+    final qp = Map<String, String>.from(uri.queryParameters)..['v'] = '2';
+    return uri.replace(queryParameters: qp).toString();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final child = resolvedUrl.isEmpty
+    final effectiveUrl = _effectiveUrl();
+    final child = effectiveUrl.isEmpty
         ? _Placeholder(label: fallbackLabel)
         : Image.network(
-            resolvedUrl,
+            effectiveUrl,
             width: width,
             height: height,
             fit: fit,

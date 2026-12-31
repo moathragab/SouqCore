@@ -622,4 +622,20 @@ public sealed class SecurityAndFinancialAuditTests(SouqCoreApiFactory factory)
         Assert.Contains("aws-0-eu-west-1.pooler.supabase.com", pg);
         Assert.Contains("Pass@123", pg);
     }
+
+    [Fact]
+    public async Task PublicProductImages_Always_Emit_Cors_And_Vary_Headers_Even_Without_Origin()
+    {
+        using var publicClient = factory.CreateClient();
+
+        // Request WITHOUT Origin (same-origin <img> / CDN cold fetch) must still emit ACAO + Vary: Origin + CORP
+        var bareResp = await publicClient.GetAsync("/images/products/terroir-kettle.jpg");
+        Assert.Equal(HttpStatusCode.OK, bareResp.StatusCode);
+        Assert.True(bareResp.Headers.TryGetValues("Access-Control-Allow-Origin", out var bareAcao));
+        Assert.Contains("*", bareAcao!);
+        Assert.True(bareResp.Headers.TryGetValues("Vary", out var bareVary));
+        Assert.Contains("Origin", bareVary!, StringComparer.OrdinalIgnoreCase);
+        Assert.True(bareResp.Headers.TryGetValues("Cross-Origin-Resource-Policy", out var bareCorp));
+        Assert.Contains("cross-origin", bareCorp!, StringComparer.OrdinalIgnoreCase);
+    }
 }

@@ -289,6 +289,33 @@ app.Use(async (context, next) =>
     context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
 
     var reqPath = context.Request.Path.Value ?? string.Empty;
+    if (reqPath.StartsWith("/images/", StringComparison.OrdinalIgnoreCase) ||
+        reqPath.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+            if (!context.Response.Headers.ContainsKey("Cache-Control"))
+            {
+                context.Response.Headers["Cache-Control"] = "public, max-age=3600";
+            }
+
+            var vary = context.Response.Headers.Vary.ToString();
+            if (!vary.Contains("Origin", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.Append("Vary", "Origin");
+            }
+
+            // Prevent same-origin HTML <img> cache entries from missing ACAO on subsequent cross-origin CanvasKit XHR loads.
+            if (!context.Response.Headers.ContainsKey("Access-Control-Allow-Origin"))
+            {
+                context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     if (reqPath.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) ||
         (reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
          context.Request.Headers.ContainsKey("Authorization")))
