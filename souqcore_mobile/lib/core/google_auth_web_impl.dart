@@ -14,18 +14,20 @@ Widget buildGoogleWebSignInButton({bool isArabic = false}) {
         size: web_only.GSIButtonSize.large,
         shape: web_only.GSIButtonShape.pill,
         text: web_only.GSIButtonText.continueWith,
-        minimumWidth: 320,
+        minimumWidth: 268,
         locale: locale,
       ),
     );
-    return SizedBox(
+    return Padding(
       key: ValueKey('souq-gsi-web-$locale'),
-      width: double.infinity,
-      height: 50,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: RepaintBoundary(
-          child: web_only.renderButton(configuration: config),
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: Center(
+          child: RepaintBoundary(
+            child: web_only.renderButton(configuration: config),
+          ),
         ),
       ),
     );

@@ -313,23 +313,26 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 10),
                     if (GoogleAuthService.supportsInteractiveButton)
-                      SizedBox(
-                        width: double.infinity,
-                        height: 46,
-                        child: OutlinedButton.icon(
-                          onPressed: _loading ? null : _handleNativeGoogle,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(46),
-                            shape: const StadiumBorder(),
-                            side: const BorderSide(color: SouqColors.borderStrong),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: OutlinedButton.icon(
+                            onPressed: _loading ? null : _handleNativeGoogle,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46),
+                              shape: const StadiumBorder(),
+                              side: const BorderSide(color: SouqColors.borderStrong),
+                            ),
+                            icon: const Icon(Icons.login_rounded, size: 18),
+                            label: Text(t.pick('Continue with Google', 'المتابعة باستخدام Google')),
                           ),
-                          icon: const Icon(Icons.login_rounded, size: 18),
-                          label: Text(t.pick('Continue with Google', 'المتابعة باستخدام Google')),
                         ),
                       )
                     else if (kIsWeb)
                       GoogleAuthService.buildWebButton(isArabic: widget.state.isArabic),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
                   ],
                 ],
               ),
