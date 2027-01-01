@@ -322,6 +322,19 @@ app.Use(async (context, next) =>
     {
         context.Response.Headers["Cache-Control"] = "no-store";
     }
+    else if (!reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+             !reqPath.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase) &&
+             (!Path.HasExtension(reqPath) || reqPath.Equals("/index.html", StringComparison.OrdinalIgnoreCase)))
+    {
+        context.Response.OnStarting(() =>
+        {
+            if (!context.Response.Headers.ContainsKey("Cache-Control"))
+            {
+                context.Response.Headers["Cache-Control"] = "no-cache, must-revalidate";
+            }
+            return Task.CompletedTask;
+        });
+    }
 
     await next();
 });
