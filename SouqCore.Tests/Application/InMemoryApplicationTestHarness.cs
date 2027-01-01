@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using SouqCore.Application;
@@ -128,13 +129,32 @@ internal sealed class FakeGoogleValidator : IGoogleTokenValidator
 
 internal sealed class FakeDistributedLockService : IDistributedLockService
 {
-    private sealed class DummyHandle : IAsyncDisposable
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+
+    private sealed class LockHandle(SemaphoreSlim sem) : IAsyncDisposable
     {
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        private int _disposed;
+
+        public ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                sem.Release();
+            }
+            return ValueTask.CompletedTask;
+        }
     }
 
-    public Task<IAsyncDisposable?> TryAcquireAsync(string resourceKey, TimeSpan ttl, CancellationToken ct) =>
-        Task.FromResult<IAsyncDisposable?>(new DummyHandle());
+    public async Task<IAsyncDisposable?> TryAcquireAsync(string resourceKey, TimeSpan ttl, CancellationToken ct)
+    {
+        var sem = _locks.GetOrAdd(resourceKey, _ => new SemaphoreSlim(1, 1));
+        if (!await sem.WaitAsync(TimeSpan.FromSeconds(3), ct))
+        {
+            return null;
+        }
+
+        return new LockHandle(sem);
+    }
 }
 
 internal sealed class FakeStripeGateway : IStripeGateway
@@ -332,6 +352,7 @@ internal sealed class InMemoryStore :
     private readonly List<WishlistItem> _wishlist = [];
     private readonly List<ProductReview> _reviews = [];
     private readonly List<Coupon> _coupons = [];
+    private readonly object _reliabilityGate = new();
     private PlatformSetting? _platformSetting;
 
     public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(1);
@@ -487,59 +508,119 @@ internal sealed class InMemoryStore :
 
     public Task AddRangeAsync(IEnumerable<LedgerEntry> entries, CancellationToken ct = default)
     {
-        _ledger.AddRange(entries);
+        lock (_reliabilityGate)
+        {
+            _ledger.AddRange(entries);
+        }
         return Task.CompletedTask;
     }
 
-    Task<IReadOnlyList<LedgerEntry>> ILedgerRepository.ListByVendorAsync(Guid vendorStoreId, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<LedgerEntry>>(_ledger.Where(e => e.VendorStoreId == vendorStoreId).ToList());
+    Task<IReadOnlyList<LedgerEntry>> ILedgerRepository.ListByVendorAsync(Guid vendorStoreId, CancellationToken ct)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<LedgerEntry>>(_ledger.Where(e => e.VendorStoreId == vendorStoreId).ToList());
+        }
+    }
 
-    public Task<IReadOnlyList<LedgerEntry>> ListAllAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<LedgerEntry>>(_ledger.ToList());
+    public Task<IReadOnlyList<LedgerEntry>> ListAllAsync(CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<LedgerEntry>>(_ledger.ToList());
+        }
+    }
 
-    public Task<WebhookEvent?> GetWebhookEventAsync(string provider, string eventId, CancellationToken ct = default) =>
-        Task.FromResult(_webhooks.FirstOrDefault(w => w.Provider == provider && w.EventId == eventId));
+    public Task<WebhookEvent?> GetWebhookEventAsync(string provider, string eventId, CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult(_webhooks.FirstOrDefault(w => w.Provider == provider && w.EventId == eventId));
+        }
+    }
 
-    public Task<IReadOnlyList<WebhookEvent>> ListRecentWebhooksAsync(int take, CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<WebhookEvent>>(_webhooks.OrderByDescending(w => w.ProcessedAtUtc).Take(take).ToList());
+    public Task<IReadOnlyList<WebhookEvent>> ListRecentWebhooksAsync(int take, CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<WebhookEvent>>(_webhooks.OrderByDescending(w => w.ProcessedAtUtc).Take(take).ToList());
+        }
+    }
 
     public Task AddWebhookEventAsync(WebhookEvent evt, CancellationToken ct = default)
     {
-        _webhooks.Add(evt);
+        lock (_reliabilityGate)
+        {
+            _webhooks.Add(evt);
+        }
         return Task.CompletedTask;
     }
 
-    public Task<IdempotencyRecord?> GetIdempotencyRecordAsync(string key, CancellationToken ct = default) =>
-        Task.FromResult(_idempotency.FirstOrDefault(r => r.Key == key));
+    public Task<IdempotencyRecord?> GetIdempotencyRecordAsync(string key, CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult(_idempotency.FirstOrDefault(r => r.Key == key));
+        }
+    }
 
     public Task AddIdempotencyRecordAsync(IdempotencyRecord record, CancellationToken ct = default)
     {
-        _idempotency.Add(record);
+        lock (_reliabilityGate)
+        {
+            _idempotency.Add(record);
+        }
         return Task.CompletedTask;
     }
 
     public Task AddOutboxMessageAsync(OutboxMessage message, CancellationToken ct = default)
     {
-        _outbox.Add(message);
+        lock (_reliabilityGate)
+        {
+            _outbox.Add(message);
+        }
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<OutboxMessage>> ListRecentOutboxAsync(int take, CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<OutboxMessage>>(_outbox.OrderByDescending(m => m.OccurredAtUtc).Take(take).ToList());
+    public Task<IReadOnlyList<OutboxMessage>> ListRecentOutboxAsync(int take, CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<OutboxMessage>>(_outbox.OrderByDescending(m => m.OccurredAtUtc).Take(take).ToList());
+        }
+    }
 
-    public Task<IReadOnlyList<OutboxMessage>> ListPendingOutboxAsync(int take, CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<OutboxMessage>>(_outbox.Where(m => m.ProcessedAtUtc is null).Take(take).ToList());
+    public Task<IReadOnlyList<OutboxMessage>> ListPendingOutboxAsync(int take, CancellationToken ct = default)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<OutboxMessage>>(_outbox.Where(m => m.ProcessedAtUtc is null).Take(take).ToList());
+        }
+    }
 
-    Task<IReadOnlyList<UserNotification>> INotificationRepository.ListByUserAsync(Guid userId, int take, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<UserNotification>>(
-            _notifications.Where(n => n.UserId == userId).OrderByDescending(n => n.CreatedAtUtc).Take(take).ToList());
+    Task<IReadOnlyList<UserNotification>> INotificationRepository.ListByUserAsync(Guid userId, int take, CancellationToken ct)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult<IReadOnlyList<UserNotification>>(
+                _notifications.Where(n => n.UserId == userId).OrderByDescending(n => n.CreatedAtUtc).Take(take).ToList());
+        }
+    }
 
-    Task<UserNotification?> INotificationRepository.GetByIdAsync(Guid id, CancellationToken ct) =>
-        Task.FromResult(_notifications.FirstOrDefault(n => n.Id == id));
+    Task<UserNotification?> INotificationRepository.GetByIdAsync(Guid id, CancellationToken ct)
+    {
+        lock (_reliabilityGate)
+        {
+            return Task.FromResult(_notifications.FirstOrDefault(n => n.Id == id));
+        }
+    }
 
     public Task AddAsync(UserNotification notification, CancellationToken ct = default)
     {
-        _notifications.Add(notification);
+        lock (_reliabilityGate)
+        {
+            _notifications.Add(notification);
+        }
         return Task.CompletedTask;
     }
 

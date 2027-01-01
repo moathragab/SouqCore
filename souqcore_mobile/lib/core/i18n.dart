@@ -96,6 +96,8 @@ class SouqI18n {
       case 'CONCURRENCY_CONFLICT':
       case 'STOCK_LOCK_CONTENTION':
         return pick('Another buyer just reserved the last unit. Retry in a moment.', 'قام مشترٍ آخر بحجز آخر قطعة للتو. أعد المحاولة بعد لحظات.');
+      case 'ORDER_BUSY':
+        return pick('This order is currently being updated. Please try again in a moment.', 'جاري تحديث حالة هذا الطلب حالياً، يرجى المحاولة بعد لحظات.');
       case 'VENDOR_PAUSED':
         return pick('This studio is temporarily paused and not accepting orders.', 'هذا المتجر متوقف مؤقتاً عن استقبال الطلبات حالياً.');
       case 'MAINTENANCE_MODE':

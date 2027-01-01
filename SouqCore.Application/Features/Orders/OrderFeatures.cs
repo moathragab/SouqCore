@@ -524,7 +524,8 @@ internal sealed class CancelMyOrderHandler(
     IInventoryRepository inventories,
     IRealtimeNotifier realtimeNotifier,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<CancelMyOrderCommand, MasterOrderDto>
+    IClock clock,
+    IDistributedLockService? lockService = null) : ICommandHandler<CancelMyOrderCommand, MasterOrderDto>
 {
     public async Task<MasterOrderDto> HandleAsync(CancelMyOrderCommand command, CancellationToken ct)
     {
@@ -538,6 +539,10 @@ internal sealed class CancelMyOrderHandler(
         {
             throw new ForbiddenAppException("ORDER_OWNERSHIP_DENIED", "You can only cancel your own orders.");
         }
+
+        await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+        order = await orders.GetByIdAsync(command.MasterOrderId, ct)
+            ?? throw new NotFoundAppException("ORDER_NOT_FOUND", "Order was not found.");
 
         var now = clock.UtcNow;
         await unitOfWork.ExecuteInTransactionAsync(async token =>
@@ -589,7 +594,8 @@ internal sealed class ProcessStripeWebhookHandler(
     ICouponRepository? coupons = null,
     INotificationRepository? notifications = null,
     IVendorStoreRepository? stores = null,
-    IPlatformSettingRepository? settings = null) : ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult>
+    IPlatformSettingRepository? settings = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<ProcessStripeWebhookCommand, WebhookProcessResult>
 {
     public async Task<WebhookProcessResult> HandleAsync(ProcessStripeWebhookCommand command, CancellationToken ct)
     {
@@ -649,17 +655,35 @@ internal sealed class ProcessStripeWebhookHandler(
                     order.TotalAmount.Currency,
                     $"late-refund:{verified.EventId}",
                     ct),
-                reliability, carts, inventories, ledger, realtimeNotifier, unitOfWork, now, ct, coupons, notifications, stores);
+                orders, reliability, carts, inventories, ledger, realtimeNotifier, unitOfWork, now, ct, coupons, notifications, stores, lockService);
         }
 
         if (verified.EventType == "payment_intent.payment_failed")
         {
             var order = await orders.GetByPaymentIntentIdAsync(verified.PaymentIntentId, ct);
-            if (order is not null && order.Status == MasterOrderStatus.Reserved)
+            if (order is not null)
             {
-                await OrderPaymentSettlement.CancelFailedReservedOrderAsync(
-                    order, "Stripe", verified.EventId, verified.EventType, verified.RawPayloadJson,
-                    reliability, inventories, realtimeNotifier, unitOfWork, now, ct, notifications);
+                await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+                order = await orders.GetByIdAsync(order.Id, ct);
+                var existingAfterLock = await reliability.GetWebhookEventAsync("Stripe", verified.EventId, ct);
+                if (existingAfterLock is not null)
+                {
+                    return new WebhookProcessResult(verified.EventId, existingAfterLock.EventType, AlreadyProcessed: true);
+                }
+
+                if (order is not null && order.Status == MasterOrderStatus.Reserved)
+                {
+                    await OrderPaymentSettlement.CancelFailedReservedOrderAsync(
+                        order, "Stripe", verified.EventId, verified.EventType, verified.RawPayloadJson,
+                        reliability, inventories, realtimeNotifier, unitOfWork, now, ct, notifications);
+                }
+                else
+                {
+                    await reliability.AddWebhookEventAsync(
+                        WebhookEvent.Create("Stripe", verified.EventId, verified.EventType, verified.RawPayloadJson, now),
+                        ct);
+                    await unitOfWork.SaveChangesAsync(ct);
+                }
             }
             else
             {
@@ -698,13 +722,14 @@ internal sealed class ProcessPaymobWebhookHandler(
     IClock clock,
     ICouponRepository? coupons = null,
     INotificationRepository? notifications = null,
-    IVendorStoreRepository? stores = null) : ICommandHandler<ProcessPaymobWebhookCommand, WebhookProcessResult>
+    IVendorStoreRepository? stores = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<ProcessPaymobWebhookCommand, WebhookProcessResult>
 {
     public async Task<WebhookProcessResult> HandleAsync(ProcessPaymobWebhookCommand command, CancellationToken ct)
     {
         var verified = paymobGateway.VerifyAndParseWebhookJson(command.PayloadJson, command.Hmac);
         return await OrderPaymentSettlement.SettlePaymobAsync(
-            verified, paymobGateway, reliability, orders, carts, inventories, ledger, realtimeNotifier, unitOfWork, clock, ct, coupons, notifications, stores);
+            verified, paymobGateway, reliability, orders, carts, inventories, ledger, realtimeNotifier, unitOfWork, clock, ct, coupons, notifications, stores, lockService);
     }
 }
 
@@ -720,13 +745,38 @@ internal sealed class ConfirmPaymobCallbackHandler(
     IClock clock,
     ICouponRepository? coupons = null,
     INotificationRepository? notifications = null,
-    IVendorStoreRepository? stores = null) : ICommandHandler<ConfirmPaymobCallbackCommand, WebhookProcessResult>
+    IVendorStoreRepository? stores = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<ConfirmPaymobCallbackCommand, WebhookProcessResult>
 {
     public async Task<WebhookProcessResult> HandleAsync(ConfirmPaymobCallbackCommand command, CancellationToken ct)
     {
         var verified = paymobGateway.VerifyAndParseQueryCallback(command.QueryParams);
         return await OrderPaymentSettlement.SettlePaymobAsync(
-            verified, paymobGateway, reliability, orders, carts, inventories, ledger, realtimeNotifier, unitOfWork, clock, ct, coupons, notifications, stores);
+            verified, paymobGateway, reliability, orders, carts, inventories, ledger, realtimeNotifier, unitOfWork, clock, ct, coupons, notifications, stores, lockService);
+    }
+}
+
+internal static class OrderLifecycleLock
+{
+    public static async Task<IAsyncDisposable?> AcquireAsync(
+        IDistributedLockService? lockService,
+        Guid masterOrderId,
+        CancellationToken ct)
+    {
+        if (lockService is null)
+        {
+            return null;
+        }
+
+        var handle = await lockService.TryAcquireAsync($"order-lifecycle:{masterOrderId:N}", TimeSpan.FromSeconds(15), ct);
+        if (handle is null)
+        {
+            throw new ConflictAppException(
+                "ORDER_BUSY",
+                "This order is currently being updated by another request. Please retry in a moment.");
+        }
+
+        return handle;
     }
 }
 
@@ -746,7 +796,8 @@ internal static class OrderPaymentSettlement
         CancellationToken ct,
         ICouponRepository? coupons = null,
         INotificationRepository? notifications = null,
-        IVendorStoreRepository? stores = null)
+        IVendorStoreRepository? stores = null,
+        IDistributedLockService? lockService = null)
     {
         var existing = await reliability.GetWebhookEventAsync("Paymob", verified.EventId, ct);
         if (existing is not null)
@@ -797,14 +848,29 @@ internal static class OrderPaymentSettlement
                 paymentRefForMarkPaid: $"paymob:{verified.PaymobOrderId}:{verified.TransactionId}",
                 ledgerRefId: $"paymob_txn_{verified.TransactionId}",
                 refundLateAsync: () => paymobGateway.RefundTransactionAsync(verified.TransactionId, order.TotalAmount.Amount, ct),
-                reliability, carts, inventories, ledger, realtimeNotifier, unitOfWork, now, ct, coupons, notifications, stores);
+                orders, reliability, carts, inventories, ledger, realtimeNotifier, unitOfWork, now, ct, coupons, notifications, stores, lockService);
         }
 
+        await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+        var existingAfterLock = await reliability.GetWebhookEventAsync("Paymob", verified.EventId, ct);
+        if (existingAfterLock is not null)
+        {
+            return new WebhookProcessResult(verified.EventId, existingAfterLock.EventType, AlreadyProcessed: true);
+        }
+
+        order = await orders.GetByIdAsync(order.Id, ct) ?? order;
         if (order.Status == MasterOrderStatus.Reserved)
         {
             await CancelFailedReservedOrderAsync(
                 order, "Paymob", verified.EventId, "paymob.transaction.failed", verified.RawPayloadJson,
                 reliability, inventories, realtimeNotifier, unitOfWork, now, ct, notifications);
+        }
+        else
+        {
+            await reliability.AddWebhookEventAsync(
+                WebhookEvent.Create("Paymob", verified.EventId, "paymob.transaction.failed", verified.RawPayloadJson, now),
+                ct);
+            await unitOfWork.SaveChangesAsync(ct);
         }
 
         return new WebhookProcessResult(verified.EventId, "paymob.transaction.failed", AlreadyProcessed: false);
@@ -819,6 +885,7 @@ internal static class OrderPaymentSettlement
         string paymentRefForMarkPaid,
         string ledgerRefId,
         Func<Task<string>> refundLateAsync,
+        IOrderRepository orders,
         IReliabilityRepository reliability,
         ICartRepository carts,
         IInventoryRepository inventories,
@@ -829,10 +896,33 @@ internal static class OrderPaymentSettlement
         CancellationToken ct,
         ICouponRepository? coupons = null,
         INotificationRepository? notifications = null,
-        IVendorStoreRepository? stores = null)
+        IVendorStoreRepository? stores = null,
+        IDistributedLockService? lockService = null)
     {
+        await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+
+        var existingAfterLock = await reliability.GetWebhookEventAsync(provider, eventId, ct);
+        if (existingAfterLock is not null)
+        {
+            return new WebhookProcessResult(eventId, existingAfterLock.EventType, AlreadyProcessed: true);
+        }
+
+        order = await orders.GetByIdAsync(order.Id, ct) ?? order;
+
         if (order.Status == MasterOrderStatus.Cancelled)
         {
+            // Prevent double auto-refund if a second webhook with a different EventId arrives for a cancelled order already settled in the ledger.
+            var firstVendorStoreId = order.VendorOrders.FirstOrDefault()?.VendorStoreId;
+            if (firstVendorStoreId is Guid storeId &&
+                (await ledger.ListByVendorAsync(storeId, ct)).Any(e => e.MasterOrderId == order.Id))
+            {
+                await reliability.AddWebhookEventAsync(
+                    WebhookEvent.Create(provider, eventId, eventType, rawPayloadJson, now),
+                    ct);
+                await unitOfWork.SaveChangesAsync(ct);
+                return new WebhookProcessResult(eventId, eventType, AlreadyProcessed: true, LatePaymentRefundTriggered: false);
+            }
+
             var autoRefundId = await refundLateAsync();
             var normalizedRefundRef = string.IsNullOrWhiteSpace(autoRefundId)
                 ? $"late_refund:{eventId}"
@@ -1150,7 +1240,8 @@ internal sealed class ReleaseExpiredReservationsHandler(
     IOrderRepository orders,
     IUnitOfWork unitOfWork,
     IClock clock,
-    IRealtimeNotifier? realtimeNotifier = null) : ICommandHandler<ReleaseExpiredReservationsCommand, int>
+    IRealtimeNotifier? realtimeNotifier = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<ReleaseExpiredReservationsCommand, int>
 {
     public async Task<int> HandleAsync(ReleaseExpiredReservationsCommand command, CancellationToken ct)
     {
@@ -1158,38 +1249,68 @@ internal sealed class ReleaseExpiredReservationsHandler(
         var expired = await inventories.ListExpiredActiveAsync(now, ct);
         if (expired.Count == 0) return 0;
 
-        var invMap = (await inventories.GetByProductIdsAsync(expired.Select(r => r.ProductId).Distinct().ToList(), ct))
-            .ToDictionary(i => i.ProductId);
-
         var releasedCount = 0;
         var cancelledOrders = new List<(Guid CustomerId, Guid OrderId, string OrderNumber, MasterOrderStatus Status)>();
 
-        await unitOfWork.ExecuteInTransactionAsync(async token =>
+        foreach (var group in expired.GroupBy(r => r.MasterOrderId).OrderBy(g => g.Key))
         {
-            foreach (var group in expired.GroupBy(r => r.MasterOrderId))
+            // Skip orders actively being settled by a concurrent webhook/cancellation.
+            IAsyncDisposable? orderLock = null;
+            if (lockService is not null)
             {
-                var order = await orders.GetByIdAsync(group.Key, token);
-                if (order is not null && (order.Status == MasterOrderStatus.Pending || order.Status == MasterOrderStatus.Reserved))
-                {
-                    order.Cancel(now);
-                    cancelledOrders.Add((order.CustomerId, order.Id, order.OrderNumber, order.Status));
-                }
-
-                foreach (var res in group)
-                {
-                    if (!res.IsExpiredAt(now)) continue;
-                    res.Expire(now);
-                    if (invMap.TryGetValue(res.ProductId, out var inv))
-                    {
-                        inv.ReleaseReservation(res.Quantity, now);
-                    }
-                    releasedCount++;
-                }
+                orderLock = await lockService.TryAcquireAsync($"order-lifecycle:{group.Key:N}", TimeSpan.FromSeconds(5), ct);
+                if (orderLock is null) continue;
             }
 
-            await unitOfWork.SaveChangesAsync(token);
-            return releasedCount;
-        }, ct);
+            try
+            {
+                var orderReleased = await unitOfWork.ExecuteInTransactionAsync(async token =>
+                {
+                    var order = await orders.GetByIdAsync(group.Key, token);
+                    var currentReservations = await inventories.ListByMasterOrderAsync(group.Key, token);
+                    var activeExpired = currentReservations
+                        .Where(r => r.Status == ReservationStatus.Active && r.IsExpiredAt(now))
+                        .ToList();
+
+                    if (activeExpired.Count == 0)
+                    {
+                        return 0;
+                    }
+
+                    if (order is not null && (order.Status == MasterOrderStatus.Pending || order.Status == MasterOrderStatus.Reserved))
+                    {
+                        order.Cancel(now);
+                        cancelledOrders.Add((order.CustomerId, order.Id, order.OrderNumber, order.Status));
+                    }
+
+                    var invMap = (await inventories.GetByProductIdsAsync(activeExpired.Select(r => r.ProductId).Distinct().ToList(), token))
+                        .ToDictionary(i => i.ProductId);
+
+                    var count = 0;
+                    foreach (var res in activeExpired)
+                    {
+                        res.Expire(now);
+                        if (invMap.TryGetValue(res.ProductId, out var inv))
+                        {
+                            inv.ReleaseReservation(res.Quantity, now);
+                        }
+                        count++;
+                    }
+
+                    await unitOfWork.SaveChangesAsync(token);
+                    return count;
+                }, ct);
+
+                releasedCount += orderReleased;
+            }
+            finally
+            {
+                if (orderLock is not null)
+                {
+                    await orderLock.DisposeAsync();
+                }
+            }
+        }
 
         if (realtimeNotifier is not null && releasedCount > 0)
         {
@@ -1368,7 +1489,8 @@ internal sealed class RequestVendorOrderRefundHandler(
     IClock clock,
     IPaymobGateway? paymobGateway = null,
     INotificationRepository? notifications = null,
-    IUserRepository? users = null) : ICommandHandler<RequestVendorOrderRefundCommand, MasterOrderDto>
+    IUserRepository? users = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<RequestVendorOrderRefundCommand, MasterOrderDto>
 {
     public async Task<MasterOrderDto> HandleAsync(RequestVendorOrderRefundCommand command, CancellationToken ct)
     {
@@ -1382,6 +1504,10 @@ internal sealed class RequestVendorOrderRefundHandler(
         {
             throw new ForbiddenAppException("ORDER_OWNERSHIP_DENIED", "You can only refund your own orders.");
         }
+
+        await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+        order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
 
         var targetSub = order.VendorOrders.FirstOrDefault(v => v.Id == command.VendorOrderId)
             ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Vendor sub-order not found.");
@@ -1519,13 +1645,18 @@ internal sealed class ReviewVendorOrderRefundHandler(
     IUnitOfWork unitOfWork,
     IClock clock,
     IPaymobGateway? paymobGateway = null,
-    INotificationRepository? notifications = null) : ICommandHandler<ReviewVendorOrderRefundCommand, MasterOrderDto>
+    INotificationRepository? notifications = null,
+    IDistributedLockService? lockService = null) : ICommandHandler<ReviewVendorOrderRefundCommand, MasterOrderDto>
 {
     public async Task<MasterOrderDto> HandleAsync(ReviewVendorOrderRefundCommand command, CancellationToken ct)
     {
         currentUser.RequireRole(UserRole.Vendor, UserRole.Admin);
 
         var order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
+            ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
+
+        await using var orderLock = await OrderLifecycleLock.AcquireAsync(lockService, order.Id, ct);
+        order = await orders.GetByVendorOrderIdAsync(command.VendorOrderId, ct)
             ?? throw new NotFoundAppException("VENDOR_ORDER_NOT_FOUND", "Order was not found.");
 
         var targetSub = order.VendorOrders.FirstOrDefault(v => v.Id == command.VendorOrderId)

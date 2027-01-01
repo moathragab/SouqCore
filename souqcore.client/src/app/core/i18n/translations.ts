@@ -800,6 +800,7 @@ export const ERROR_CODE_LABELS: Record<string, { en: string; ar: string }> = {
   CART_MAX_QTY_EXCEEDED: { en: 'Maximum allowed quantity per item exceeded.', ar: 'تم تجاوز الحد الأقصى للكمية المسموحة لهذا المنتج.' },
   STOCK_LOCK_CONTENTION: { en: 'Another shopper is checking out this item — please retry.', ar: 'هناك طلب متزامن على هذا المنتج، يرجى المحاولة مرة أخرى.' },
   ORDER_NOT_FOUND: { en: 'Order was not found.', ar: 'لم يتم العثور على الطلب.' },
+  ORDER_BUSY: { en: 'This order is currently being updated — please try again in a moment.', ar: 'جاري تحديث حالة هذا الطلب حالياً، يرجى المحاولة بعد لحظات.' },
   VENDOR_ORDER_NOT_FOUND: { en: 'Vendor sub-order was not found.', ar: 'لم يتم العثور على الطلب الفرعي.' },
   ORDER_CANNOT_CANCEL: { en: 'This order can no longer be cancelled.', ar: 'لا يمكن إلغاء هذا الطلب في حالته الحالية.' },
   ORDER_INVALID_TRANSITION: { en: 'Order status cannot be updated in this state.', ar: 'لا يمكن تغيير حالة الطلب من وضعه الحالي.' },

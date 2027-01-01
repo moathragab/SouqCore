@@ -279,4 +279,168 @@ public class AuditHardeningEdgeCaseTests
         Assert.Equal(0m, aDash.NetPlatformCommission);
         Assert.Contains(aDash.RecentOutboxMessages, m => m.EventType == "LatePaymentAutoRefunded");
     }
+
+    [Fact]
+    public async Task Duplicate_Webhooks_Different_EventIds_Concurrent_And_Mid_Refund_Flow_Are_Strictly_Idempotent()
+    {
+        using var harness = new TestAppHarness();
+        var admin = User.Create("admin-dup@souqcore.dev", "Admin", "HASH::Admin123!", UserRole.Admin, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(admin);
+
+        var buyer = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("buyer-dup@souqcore.dev", "Buyer Dup", "Buyer123!"));
+        var vendor = await harness.Dispatcher.SendCommandAsync(
+            new RegisterVendorCommand("v-dup@souqcore.dev", "Dup Owner", "Vendor123!", "shop-dup", "Dup Shop", "متجر مكرر", "EN", "AR"));
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        await harness.Dispatcher.SendCommandAsync(new ReviewVendorStatusCommand(vendor.User.VendorStoreId!.Value, Approve: true));
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var product = await harness.Dispatcher.SendCommandAsync(
+            new CreateProductCommand("DUP-01", "Dripper", "مقطر", "Coffee", "EN", "AR", 100m, "USD", "d.jpg", 5, 1));
+
+        // 1) Customer creates checkout; fire TWO concurrent Stripe webhooks with DIFFERENT EventIds at the exact same time
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        var checkout = await harness.Dispatcher.SendCommandAsync(
+            new CreateCheckoutCommand("Cairo", "Maadi", "idem-dup-race-1", [new CheckoutLineRequest(product.Id, 2)]));
+
+        var hookA = JsonSerializer.Serialize(new
+        {
+            id = "evt_concurrent_A",
+            type = "payment_intent.succeeded",
+            paymentIntentId = checkout.Order.StripePaymentIntentId
+        });
+        var hookB = JsonSerializer.Serialize(new
+        {
+            id = "evt_concurrent_B",
+            type = "payment_intent.succeeded",
+            paymentIntentId = checkout.Order.StripePaymentIntentId
+        });
+
+        var concurrentResults = await Task.WhenAll(
+            Task.Run(() => harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(hookA, "sig"))),
+            Task.Run(() => harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(hookB, "sig"))));
+
+        // Exactly ONE settled the order, the other returned AlreadyProcessed=true cleanly!
+        Assert.Equal(1, concurrentResults.Count(r => !r.AlreadyProcessed));
+        Assert.Equal(1, concurrentResults.Count(r => r.AlreadyProcessed));
+        Assert.Equal(2, (await ((ILedgerRepository)harness.Store).ListAllAsync()).Count);
+        Assert.Equal(3, (await harness.Store.GetByProductIdAsync(product.Id))!.AvailableQuantity);
+
+        // 2) Advance order to Shipped and START the 2-stage refund approval flow (RefundRequestStatus = PendingApproval)
+        var subId = checkout.Order.VendorOrders.Single().Id;
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        await harness.Dispatcher.SendCommandAsync(new AdvanceVendorOrderStatusCommand(subId, VendorOrderStatus.Processing));
+        await harness.Dispatcher.SendCommandAsync(new AdvanceVendorOrderStatusCommand(subId, VendorOrderStatus.Shipped, "TRK-DUP-1"));
+
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        var pendingOrder = await harness.Dispatcher.SendCommandAsync(new RequestVendorOrderRefundCommand(subId, "Arrived damaged"));
+        Assert.Equal(RefundRequestStatus.PendingApproval, pendingOrder.VendorOrders.Single().RefundRequestStatus);
+        Assert.Equal(MasterOrderStatus.Paid, pendingOrder.Status);
+
+        // Payment webhook arriving AGAIN (new EventId) while refund approval is PendingApproval must be ignored without touching state or ledger
+        var hookMidRefund = JsonSerializer.Serialize(new
+        {
+            id = "evt_during_pending_refund",
+            type = "payment_intent.succeeded",
+            paymentIntentId = checkout.Order.StripePaymentIntentId
+        });
+        var midRefundRes = await harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(hookMidRefund, "sig"));
+        Assert.True(midRefundRes.AlreadyProcessed);
+        Assert.False(midRefundRes.LatePaymentRefundTriggered);
+        Assert.Equal(0, harness.Stripe.RefundCallCount);
+
+        var persistedDuringPending = await ((IOrderRepository)harness.Store).GetByIdAsync(checkout.Order.Id);
+        Assert.Equal(RefundRequestStatus.PendingApproval, persistedDuringPending!.VendorOrders.Single().RefundRequestStatus);
+        Assert.Equal(2, (await ((ILedgerRepository)harness.Store).ListAllAsync()).Count);
+
+        // 3) Vendor approves refund -> MasterOrder transitions to Refunded; another late webhook (new EventId) is still ignored safely
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var refunded = await harness.Dispatcher.SendCommandAsync(new ReviewVendorOrderRefundCommand(subId, Approve: true, "Approved"));
+        Assert.Equal(MasterOrderStatus.Refunded, refunded.Status);
+        Assert.Equal(1, harness.Stripe.RefundCallCount);
+
+        var hookAfterRefund = JsonSerializer.Serialize(new
+        {
+            id = "evt_after_refund_completed",
+            type = "payment_intent.succeeded",
+            paymentIntentId = checkout.Order.StripePaymentIntentId
+        });
+        var afterRefundRes = await harness.Dispatcher.SendCommandAsync(new ProcessStripeWebhookCommand(hookAfterRefund, "sig"));
+        Assert.True(afterRefundRes.AlreadyProcessed);
+        Assert.False(afterRefundRes.LatePaymentRefundTriggered);
+        Assert.Equal(1, harness.Stripe.RefundCallCount);
+
+        var allEntries = await ((ILedgerRepository)harness.Store).ListAllAsync();
+        Assert.Equal(4, allEntries.Count);
+        Assert.Equal(0m, allEntries.Sum(e => e.SignedAmount));
+    }
+
+    [Fact]
+    public async Task Late_Webhook_With_Different_EventId_After_Cancelled_AutoRefund_Does_Not_Refund_Twice()
+    {
+        using var harness = new TestAppHarness();
+        harness.Paymob.IsConfigured = true;
+
+        var admin = User.Create("admin-lr@souqcore.dev", "Admin", "HASH::Admin123!", UserRole.Admin, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(admin);
+
+        var buyer = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("buyer-lr@souqcore.dev", "Buyer LR", "Buyer123!"));
+        var vendor = await harness.Dispatcher.SendCommandAsync(
+            new RegisterVendorCommand("v-lr@souqcore.dev", "LR Owner", "Vendor123!", "shop-lr", "LR Shop", "متجر متأخر", "EN", "AR"));
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        await harness.Dispatcher.SendCommandAsync(new ReviewVendorStatusCommand(vendor.User.VendorStoreId!.Value, Approve: true));
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var product = await harness.Dispatcher.SendCommandAsync(
+            new CreateProductCommand("LR-01", "Scale", "ميزان", "Coffee", "EN", "AR", 75m, "USD", "s.jpg", 3, 1));
+
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        var checkout = await harness.Dispatcher.SendCommandAsync(
+            new CreateCheckoutCommand("Cairo", "Giza", "idem-lr-1", [new CheckoutLineRequest(product.Id, 2)], PaymentProvider: "Paymob"));
+        var paymobOrderId = long.Parse(checkout.Order.StripePaymentIntentId!["paymob:".Length..]);
+
+        harness.Clock.UtcNow = harness.Clock.UtcNow.AddMinutes(16);
+        await harness.Dispatcher.SendCommandAsync(new ReleaseExpiredReservationsCommand());
+
+        var hook1 = JsonSerializer.Serialize(new
+        {
+            eventId = "pm_evt_late_first",
+            paymobOrderId,
+            merchantOrderReference = checkout.Order.OrderNumber,
+            transactionId = "880011",
+            success = true,
+            pending = false,
+            amountCents = 750000L,
+            currency = "EGP"
+        });
+        var hook2DifferentEventId = JsonSerializer.Serialize(new
+        {
+            eventId = "pm_evt_late_second_different_id",
+            paymobOrderId,
+            merchantOrderReference = checkout.Order.OrderNumber,
+            transactionId = "880012",
+            success = true,
+            pending = false,
+            amountCents = 750000L,
+            currency = "EGP"
+        });
+
+        var first = await harness.Dispatcher.SendCommandAsync(new ProcessPaymobWebhookCommand(hook1, "hmac_ok"));
+        Assert.False(first.AlreadyProcessed);
+        Assert.True(first.LatePaymentRefundTriggered);
+        Assert.Equal(1, harness.Paymob.RefundCallCount);
+
+        // Even with a completely different EventId & TransactionId for the same cancelled order, do NOT double-refund!
+        var second = await harness.Dispatcher.SendCommandAsync(new ProcessPaymobWebhookCommand(hook2DifferentEventId, "hmac_ok"));
+        Assert.True(second.AlreadyProcessed);
+        Assert.False(second.LatePaymentRefundTriggered);
+        Assert.Equal(1, harness.Paymob.RefundCallCount);
+
+        var ledgerEntries = await ((ILedgerRepository)harness.Store).ListAllAsync();
+        Assert.Equal(4, ledgerEntries.Count);
+        Assert.Equal(0m, ledgerEntries.Sum(e => e.SignedAmount));
+    }
 }
