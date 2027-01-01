@@ -15,6 +15,7 @@ internal sealed class TestAppHarness : IDisposable
     public FakeCurrentUser CurrentUser { get; } = new();
     public FakeDemoOptions DemoOptions { get; } = new();
     public FakeStripeGateway Stripe { get; } = new();
+    public FakePaymobGateway Paymob { get; } = new();
     public FakeGoogleValidator Google { get; } = new();
     public FakeRealtimeNotifier Realtime { get; } = new();
     public InMemoryStore Store { get; } = new();
@@ -32,6 +33,7 @@ internal sealed class TestAppHarness : IDisposable
         services.AddSingleton<IGoogleTokenValidator>(Google);
         services.AddSingleton<IDistributedLockService, FakeDistributedLockService>();
         services.AddSingleton<IStripeGateway>(Stripe);
+        services.AddSingleton<IPaymobGateway>(Paymob);
         services.AddSingleton<IRealtimeNotifier>(Realtime);
 
         services.AddSingleton(Store);
@@ -173,6 +175,72 @@ internal sealed class FakeStripeGateway : IStripeGateway
     {
         RefundCallCount++;
         return Task.FromResult($"re_test_{RefundCallCount}");
+    }
+}
+
+internal sealed class FakePaymobGateway : IPaymobGateway
+{
+    private long _orderSeq = 700_000;
+    public bool IsConfigured { get; set; }
+    public string PublicKey => "egy_pk_test_fake";
+    public string Currency => "EGP";
+    public decimal UsdToEgpRate => 50m;
+    public int IntentionCallCount { get; private set; }
+    public int RefundCallCount { get; private set; }
+
+    public Task<PaymobIntentionResult> CreateIntentionAsync(
+        Guid masterOrderId,
+        string orderNumber,
+        decimal amountUsd,
+        PaymobIntentionCustomer customer,
+        IReadOnlyList<PaymobIntentionItem> items,
+        string? redirectionUrl,
+        CancellationToken ct)
+    {
+        IntentionCallCount++;
+        var orderId = Interlocked.Increment(ref _orderSeq);
+        var amountCents = (long)decimal.Round(amountUsd * UsdToEgpRate * 100m, 0, MidpointRounding.AwayFromZero);
+        return Task.FromResult(new PaymobIntentionResult(
+            orderId,
+            $"pi_paymob_test_{orderId}",
+            $"egy_csk_test_{orderId}",
+            $"https://accept.paymob.com/unifiedcheckout/?publicKey={PublicKey}&clientSecret=egy_csk_test_{orderId}",
+            amountCents,
+            Currency));
+    }
+
+    public VerifiedPaymobCallback VerifyAndParseWebhookJson(string payloadJson, string? hmacParam)
+    {
+        using var doc = JsonDocument.Parse(payloadJson);
+        var root = doc.RootElement;
+        return new VerifiedPaymobCallback(
+            root.GetProperty("eventId").GetString()!,
+            root.GetProperty("paymobOrderId").GetInt64(),
+            root.TryGetProperty("merchantOrderReference", out var mRef) ? mRef.GetString() : null,
+            root.GetProperty("transactionId").GetString()!,
+            root.GetProperty("success").GetBoolean(),
+            root.TryGetProperty("pending", out var pend) && pend.GetBoolean(),
+            root.GetProperty("amountCents").GetInt64(),
+            root.TryGetProperty("currency", out var curr) ? curr.GetString()! : Currency,
+            payloadJson);
+    }
+
+    public VerifiedPaymobCallback VerifyAndParseQueryCallback(IReadOnlyDictionary<string, string> queryParams) =>
+        new(
+            queryParams.GetValueOrDefault("id", "q_1"),
+            long.Parse(queryParams.GetValueOrDefault("order", "0")),
+            queryParams.GetValueOrDefault("merchant_order_id"),
+            queryParams.GetValueOrDefault("id", "q_1"),
+            string.Equals(queryParams.GetValueOrDefault("success"), "true", StringComparison.OrdinalIgnoreCase),
+            string.Equals(queryParams.GetValueOrDefault("pending"), "true", StringComparison.OrdinalIgnoreCase),
+            long.Parse(queryParams.GetValueOrDefault("amount_cents", "0")),
+            queryParams.GetValueOrDefault("currency", Currency),
+            JsonSerializer.Serialize(queryParams));
+
+    public Task<string> RefundTransactionAsync(string transactionId, decimal amountUsd, CancellationToken ct)
+    {
+        RefundCallCount++;
+        return Task.FromResult($"re_paymob_test_{RefundCallCount}");
     }
 }
 

@@ -122,6 +122,72 @@ public sealed class LedgerEntry : Entity
         ];
     }
 
+    /// <summary>
+    /// Creates balanced capture (+SaleCredit, +PlatformFee) and automatic refund reversal (-RefundReversal, -PlatformFeeReversal)
+    /// entries when a late payment arrives for an already-cancelled order and is immediately refunded at the gateway.
+    /// Keeps the ledger 100% reconcilable with external gateway statements while netting vendor and platform balances to zero.
+    /// </summary>
+    public static IReadOnlyList<LedgerEntry> CreateLatePaymentAutoRefundEntries(
+        VendorOrder vendorOrder,
+        string paymentReferenceId,
+        string refundReferenceId,
+        DateTimeOffset utcNow)
+    {
+        ArgumentNullException.ThrowIfNull(vendorOrder);
+        ValidateReference(paymentReferenceId);
+        ValidateReference(refundReferenceId);
+
+        if (vendorOrder.Status != VendorOrderStatus.Cancelled)
+        {
+            throw new DomainRuleViolationException(
+                "LEDGER_SUBORDER_NOT_CANCELLED",
+                $"Cannot record late-payment auto-refund entries for sub-order '{vendorOrder.SubOrderNumber}' in status '{vendorOrder.Status}'.");
+        }
+
+        var cleanPaymentRef = paymentReferenceId.Trim();
+        var cleanRefundRef = refundReferenceId.Trim();
+
+        return
+        [
+            new LedgerEntry(
+                vendorOrder.MasterOrderId,
+                vendorOrder.Id,
+                vendorOrder.VendorStoreId,
+                LedgerEntryType.SaleCredit,
+                vendorOrder.VendorNetAmount.Amount,
+                vendorOrder.VendorNetAmount.Currency,
+                cleanPaymentRef,
+                utcNow),
+            new LedgerEntry(
+                vendorOrder.MasterOrderId,
+                vendorOrder.Id,
+                vendorOrder.VendorStoreId,
+                LedgerEntryType.PlatformFee,
+                vendorOrder.PlatformFeeAmount.Amount,
+                vendorOrder.PlatformFeeAmount.Currency,
+                cleanPaymentRef,
+                utcNow),
+            new LedgerEntry(
+                vendorOrder.MasterOrderId,
+                vendorOrder.Id,
+                vendorOrder.VendorStoreId,
+                LedgerEntryType.RefundReversal,
+                -vendorOrder.VendorNetAmount.Amount,
+                vendorOrder.VendorNetAmount.Currency,
+                cleanRefundRef,
+                utcNow),
+            new LedgerEntry(
+                vendorOrder.MasterOrderId,
+                vendorOrder.Id,
+                vendorOrder.VendorStoreId,
+                LedgerEntryType.PlatformFeeReversal,
+                -vendorOrder.PlatformFeeAmount.Amount,
+                vendorOrder.PlatformFeeAmount.Currency,
+                cleanRefundRef,
+                utcNow)
+        ];
+    }
+
     private static void ValidateReference(string referenceId)
     {
         if (string.IsNullOrWhiteSpace(referenceId))

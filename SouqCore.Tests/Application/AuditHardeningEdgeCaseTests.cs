@@ -146,6 +146,23 @@ public class AuditHardeningEdgeCaseTests
         Assert.True(lateRes.LatePaymentRefundTriggered);
         Assert.Equal(1, harness.Stripe.RefundCallCount);
 
+        // Late payment capture + auto-refund MUST appear as balanced ledger entries so gateway statements reconcile!
+        var lateLedger = (await ((ILedgerRepository)harness.Store).ListAllAsync())
+            .Where(e => e.MasterOrderId == cancelOrder.Order.Id)
+            .ToList();
+        Assert.Equal(4, lateLedger.Count);
+        Assert.Equal(243m, lateLedger.Single(e => e.EntryType == LedgerEntryType.SaleCredit).SignedAmount);
+        Assert.Equal(27m, lateLedger.Single(e => e.EntryType == LedgerEntryType.PlatformFee).SignedAmount);
+        Assert.Equal(-243m, lateLedger.Single(e => e.EntryType == LedgerEntryType.RefundReversal).SignedAmount);
+        Assert.Equal(-27m, lateLedger.Single(e => e.EntryType == LedgerEntryType.PlatformFeeReversal).SignedAmount);
+        Assert.All(
+            lateLedger.Where(e => e.EntryType is LedgerEntryType.SaleCredit or LedgerEntryType.PlatformFee),
+            e => Assert.Equal(cancelOrder.Order.StripePaymentIntentId, e.ReferenceId));
+        Assert.All(
+            lateLedger.Where(e => e.EntryType is LedgerEntryType.RefundReversal or LedgerEntryType.PlatformFeeReversal),
+            e => Assert.Equal("re_test_1", e.ReferenceId));
+        Assert.Equal(0m, lateLedger.Sum(e => e.SignedAmount));
+
         // 3) Paid order refunded before shipping restocks inventory & zeroes vendor net fees
         var paidOrder = await harness.Dispatcher.SendCommandAsync(
             new CreateCheckoutCommand("Cairo", "Maadi", "idem-restock-1", [new CheckoutLineRequest(product.Id, 2)]));
@@ -169,9 +186,97 @@ public class AuditHardeningEdgeCaseTests
 
         harness.ActAs(admin.Id, UserRole.Admin);
         var aDash = await harness.Dispatcher.SendQueryAsync(new GetAdminDashboardQuery());
+        // Total captured = $270 (late capture) + $180 (paid order) = $450; Total refunded = $270 + $180 = $450; Net = $0
+        Assert.Equal(450m, aDash.GrossMerchandiseVolume);
+        Assert.Equal(450m, aDash.TotalRefundedVolume);
+        Assert.Equal(0m, aDash.NetMerchandiseVolume);
+        Assert.Equal(0m, aDash.NetPlatformCommission);
+    }
+
+    [Fact]
+    public async Task Late_Paymob_Webhook_After_15Min_Expiry_AutoRefunds_And_Reconciles_Balanced_Ledger_Entries()
+    {
+        using var harness = new TestAppHarness();
+        harness.Paymob.IsConfigured = true;
+
+        var admin = User.Create("admin-pm@souqcore.dev", "Admin", "HASH::Admin123!", UserRole.Admin, harness.Clock.UtcNow);
+        await harness.Store.AddAsync(admin);
+
+        var buyer = await harness.Dispatcher.SendCommandAsync(
+            new RegisterCustomerCommand("buyer-pm@souqcore.dev", "Paymob Buyer", "Buyer123!"));
+        var vendor = await harness.Dispatcher.SendCommandAsync(
+            new RegisterVendorCommand("v-pm@souqcore.dev", "Paymob Owner", "Vendor123!", "shop-paymob", "Shop PM", "متجر بايموب", "EN", "AR"));
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        await harness.Dispatcher.SendCommandAsync(new ReviewVendorStatusCommand(vendor.User.VendorStoreId!.Value, Approve: true));
+
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var product = await harness.Dispatcher.SendCommandAsync(
+            new CreateProductCommand("PM-LATE-01", "Grinder", "مطحنة", "Coffee", "EN", "AR", 90m, "USD", "g.jpg", 4, 1));
+
+        // 1) Customer creates checkout via Paymob Intention and lets the 15-minute reservation expire
+        harness.ActAs(buyer.User.Id, UserRole.Customer);
+        var checkout = await harness.Dispatcher.SendCommandAsync(
+            new CreateCheckoutCommand("Cairo", "Zamalek", "idem-paymob-late-1", [new CheckoutLineRequest(product.Id, 2)], PaymentProvider: "Paymob"));
+        Assert.Equal("Paymob", checkout.PaymentProvider);
+        Assert.StartsWith("paymob:", checkout.Order.StripePaymentIntentId);
+        var paymobOrderId = long.Parse(checkout.Order.StripePaymentIntentId!["paymob:".Length..]);
+
+        // Advance clock 16 minutes and run reservation expiry sweeper
+        harness.Clock.UtcNow = harness.Clock.UtcNow.AddMinutes(16);
+        var expiredCount = await harness.Dispatcher.SendCommandAsync(new ReleaseExpiredReservationsCommand());
+        Assert.Equal(1, expiredCount);
+        Assert.Equal(4, (await harness.Store.GetByProductIdAsync(product.Id))!.AvailableQuantity);
+
+        // 2) Late Paymob capture webhook arrives after expiry -> auto-refunds + posts balanced ledger entries
+        var paymobWebhookPayload = JsonSerializer.Serialize(new
+        {
+            eventId = "pm_evt_late_998877",
+            paymobOrderId,
+            merchantOrderReference = checkout.Order.OrderNumber,
+            transactionId = "998877",
+            success = true,
+            pending = false,
+            amountCents = 900000L, // $180 * 50 EGP * 100
+            currency = "EGP"
+        });
+
+        var result = await harness.Dispatcher.SendCommandAsync(new ProcessPaymobWebhookCommand(paymobWebhookPayload, "hmac_ok"));
+        Assert.False(result.AlreadyProcessed);
+        Assert.True(result.LatePaymentRefundTriggered);
+        Assert.Equal(1, harness.Paymob.RefundCallCount);
+
+        // Replay of the exact same webhook must be strictly idempotent (no duplicate refund or ledger rows)
+        var replay = await harness.Dispatcher.SendCommandAsync(new ProcessPaymobWebhookCommand(paymobWebhookPayload, "hmac_ok"));
+        Assert.True(replay.AlreadyProcessed);
+        Assert.Equal(1, harness.Paymob.RefundCallCount);
+
+        // Verify balanced capture + auto-refund entries in the immutable ledger
+        var entries = await ((ILedgerRepository)harness.Store).ListAllAsync();
+        Assert.Equal(4, entries.Count);
+        Assert.Equal(162m, entries.Single(e => e.EntryType == LedgerEntryType.SaleCredit).SignedAmount);
+        Assert.Equal(18m, entries.Single(e => e.EntryType == LedgerEntryType.PlatformFee).SignedAmount);
+        Assert.Equal(-162m, entries.Single(e => e.EntryType == LedgerEntryType.RefundReversal).SignedAmount);
+        Assert.Equal(-18m, entries.Single(e => e.EntryType == LedgerEntryType.PlatformFeeReversal).SignedAmount);
+        Assert.Equal("paymob_txn_998877", entries.Single(e => e.EntryType == LedgerEntryType.SaleCredit).ReferenceId);
+        Assert.Equal("paymob_txn_998877", entries.Single(e => e.EntryType == LedgerEntryType.PlatformFee).ReferenceId);
+        Assert.Equal("re_paymob_test_1", entries.Single(e => e.EntryType == LedgerEntryType.RefundReversal).ReferenceId);
+        Assert.Equal("re_paymob_test_1", entries.Single(e => e.EntryType == LedgerEntryType.PlatformFeeReversal).ReferenceId);
+        Assert.Equal(0m, entries.Sum(e => e.SignedAmount));
+
+        // Verify Vendor & Admin dashboards reconcile cleanly to Paymob statement
+        harness.ActAs(vendor.User.Id, UserRole.Vendor, vendor.User.VendorStoreId);
+        var vDash = await harness.Dispatcher.SendQueryAsync(new GetVendorDashboardQuery());
+        Assert.Equal(0m, vDash.NetBalance);
+        Assert.Equal(0m, vDash.TotalPlatformFees);
+        Assert.Equal(4, vDash.LedgerEntries.Count);
+
+        harness.ActAs(admin.Id, UserRole.Admin);
+        var aDash = await harness.Dispatcher.SendQueryAsync(new GetAdminDashboardQuery());
         Assert.Equal(180m, aDash.GrossMerchandiseVolume);
         Assert.Equal(180m, aDash.TotalRefundedVolume);
         Assert.Equal(0m, aDash.NetMerchandiseVolume);
         Assert.Equal(0m, aDash.NetPlatformCommission);
+        Assert.Contains(aDash.RecentOutboxMessages, m => m.EventType == "LatePaymentAutoRefunded");
     }
 }

@@ -834,12 +834,49 @@ internal static class OrderPaymentSettlement
         if (order.Status == MasterOrderStatus.Cancelled)
         {
             var autoRefundId = await refundLateAsync();
+            var normalizedRefundRef = string.IsNullOrWhiteSpace(autoRefundId)
+                ? $"late_refund:{eventId}"
+                : autoRefundId.Trim();
+
+            UserNotification? lateRefundNote = null;
             await unitOfWork.ExecuteInTransactionAsync(async token =>
             {
+                var lateLedgerEntries = order.VendorOrders
+                    .SelectMany(sub => LedgerEntry.CreateLatePaymentAutoRefundEntries(
+                        sub,
+                        ledgerRefId,
+                        normalizedRefundRef,
+                        now))
+                    .ToList();
+                await ledger.AddRangeAsync(lateLedgerEntries, token);
+
+                if (notifications is not null)
+                {
+                    lateRefundNote = UserNotification.Create(
+                        order.CustomerId,
+                        $"Late Payment Auto-Refunded · {order.OrderNumber}",
+                        $"تم استرداد الدفع المتأخر تلقائياً · {order.OrderNumber}",
+                        $"Your payment of ${order.TotalAmount.Amount:0.00} arrived after reservation expiry and was automatically refunded (Ref: {normalizedRefundRef}).",
+                        $"وصلت عملية دفع بمبلغ ${order.TotalAmount.Amount:0.00} بعد انتهاء مهلة الحجز وتم استردادها تلقائياً (المرجع: {normalizedRefundRef}).",
+                        NotificationCategory.Payment,
+                        "/orders",
+                        now);
+                    await notifications.AddAsync(lateRefundNote, token);
+                }
+
                 await reliability.AddOutboxMessageAsync(
                     OutboxMessage.Create(
                         "LatePaymentAutoRefunded",
-                        JsonSerializer.Serialize(new { order.Id, order.OrderNumber, eventId, autoRefundId }),
+                        JsonSerializer.Serialize(new
+                        {
+                            order.Id,
+                            order.OrderNumber,
+                            provider,
+                            eventId,
+                            paymentReferenceId = ledgerRefId,
+                            autoRefundId = normalizedRefundRef,
+                            ledgerEntryCount = lateLedgerEntries.Count
+                        }),
                         now),
                     token);
                 await reliability.AddWebhookEventAsync(
@@ -848,6 +885,17 @@ internal static class OrderPaymentSettlement
                 await unitOfWork.SaveChangesAsync(token);
                 return true;
             }, ct);
+
+            await NotifyOrderUpdatedAsync(order, realtimeNotifier, ct);
+            if (lateRefundNote is not null)
+            {
+                await realtimeNotifier.NotifyUserNotificationAsync(
+                    lateRefundNote.UserId,
+                    lateRefundNote.Id,
+                    lateRefundNote.TitleEn,
+                    lateRefundNote.TitleAr,
+                    ct);
+            }
 
             return new WebhookProcessResult(eventId, eventType, AlreadyProcessed: false, LatePaymentRefundTriggered: true);
         }
